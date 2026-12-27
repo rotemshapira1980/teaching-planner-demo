@@ -1,7 +1,8 @@
 // App configuration. In production this becomes app.config.json + a `rules`
 // table that admins edit; nothing else in the code hard-codes these values.
 App.config = {
-  appName: 'Resource scheduler',
+  appName: 'תכנון הוראה',
+  appSub: '',
   resources: [
     { id: 'lab-a', name: 'Lab A' },
     { id: 'room-1', name: 'Meeting room 1' },
@@ -59,7 +60,7 @@ App.config = {
   syncPollMs: 2000,
 
   // Feature flags: set to false to hide a feature without touching its code.
-  features: { login: true, schedule: true, request: true, requests: true, courses: true, rules: true },
+  features: { login: true, home: true, schedule: true, request: true, requests: true, courses: true, reports: true, settings: true },
 
   // Parameters read by the availability rules (js/rules/rules.js).
   rules: { weeklyQuota: 3 },

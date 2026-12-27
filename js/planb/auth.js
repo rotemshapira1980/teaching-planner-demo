@@ -70,10 +70,10 @@ App.auth = (() => {
   // ---- 'keys' mode: lecturer key ----
   async function loginKey(key) {
     setStatus({ error: '' });
-    if (!normKey(key)) { setStatus({ error: 'הקלידו את מפתח הכניסה.' }); return; }
+    if (!normKey(key)) { setStatus({ error: App.t.login.errNoKey }); return; }
     const h = await keyHash(key);
     const row = ((await users()).users || []).find(u => u.by === 'k' && u.h === h);
-    if (!row) { setStatus({ error: 'המפתח לא נמצא ברשימת המשתמשים. המפתח הוא השם המלא בלי רווחים; אם הוא נכון, פנו למנהלת.' }); return; }
+    if (!row) { setStatus({ error: App.t.login.errKey }); return; }
     const roles = (P().roles[String(row.r || '').trim().toLowerCase()] || P().roles[row.r] || []).filter(r => r !== 'manager');
     lecturerKey = normKey(key);
     set({ id: h, name: row.n || key, email: '', roles: roles.length ? roles : ['student'], lecturer: row.l || '', method: 'key' });
@@ -107,7 +107,7 @@ App.auth = (() => {
   }
   async function loginAdmin(name, password) {
     setStatus({ error: '' });
-    if (!P().adminCheck) { setStatus({ error: 'כניסת מנהלת עוד לא הוגדרה: חסרים הסודות PLANNER_ADMIN_USER ו-PLANNER_ADMIN_PASSWORD ב-GitHub.' }); return; }
+    if (!P().adminCheck) { setStatus({ error: 'כניסת מנהלת עוד לא הוגדרה באתר (הסודות PLANNER_ADMIN_USER ו-PLANNER_ADMIN_PASSWORD).' }); return; }
     if (!normKey(name) || !password) { setStatus({ error: 'הקלידו שם משתמש וסיסמה.' }); return; }
     setStatus({ busy: true });
     try {
@@ -139,7 +139,7 @@ App.auth = (() => {
   // ---- Microsoft sign-in ----
   async function loginMicrosoft() {
     const ms = P().microsoft;
-    if (!ms.clientId) { setStatus({ error: 'Microsoft sign-in is not set up yet (planb/web/config.js).' }); return; }
+    if (!ms.clientId) { setStatus({ error: 'כניסה עם Microsoft עוד לא הוגדרה.' }); return; }
     const verifier = random(32), state = random(16), nonce = random(16);
     sessionStorage.setItem(KEY, JSON.stringify({ verifier, state, nonce, hash: location.hash }));
     const q = new URLSearchParams({
@@ -164,7 +164,7 @@ App.auth = (() => {
     sessionStorage.removeItem(KEY);
     history.replaceState(null, '', location.pathname + (saved && saved.hash || ''));
     if (q.has('error')) { setStatus({ error: q.get('error_description') || q.get('error') }); return; }
-    if (!saved || saved.state !== q.get('state')) { setStatus({ error: 'The sign-in answer did not match. Please sign in again.' }); return; }
+    if (!saved || saved.state !== q.get('state')) { setStatus({ error: 'תשובת הכניסה לא תאמה. נסו להיכנס שוב.' }); return; }
     setStatus({ busy: true, error: '' });
     try {
       const res = await fetch(`${authority()}/token`, {
@@ -178,12 +178,12 @@ App.auth = (() => {
       const j = await res.json();
       if (!res.ok || !j.id_token) throw new Error(j.error_description || j.error || 'HTTP ' + res.status);
       const c = claims(j.id_token);
-      if (c.nonce !== saved.nonce || c.aud !== P().microsoft.clientId) throw new Error('The sign-in token is not for this app.');
+      if (c.nonce !== saved.nonce || c.aud !== P().microsoft.clientId) throw new Error('אישור הכניסה לא שייך למערכת הזו.');
       const emails = [c.email, c.preferred_username, c.upn].filter(Boolean);
-      await finish(c.name || emails[0] || 'User', emails, 'microsoft', j.id_token);
+      await finish(c.name || emails[0] || 'משתמש', emails, 'microsoft', j.id_token);
       setStatus({ busy: false });
     } catch (e) {
-      setStatus({ busy: false, error: 'Sign-in failed: ' + e.message });
+      setStatus({ busy: false, error: 'הכניסה נכשלה: ' + e.message });
     }
   }
 

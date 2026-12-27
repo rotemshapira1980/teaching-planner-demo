@@ -1,152 +1,98 @@
-// Feature: request a weekly slot, with live availability check.
-// "Send to manager" is enabled only when every active rule passes, including
-// the course rule: a course from the list (or "אחר", typed by hand), a lecturer and a
-// session type. No room is asked for: the manager sets it on the schedule.
-App.features.register({
-  id: 'request', title: 'New request', route: 'request', roles: ['requester', 'manager'], nav: true, order: 20,
-  render(el, ctx) {
-    const { esc, uid } = ctx.util;
-    const W = App.week, cfg = ctx.config, st = ctx.state;
-    const S = W.slots(), days = W.days();
+// Page: ask for a weekly hour. Course, type and semester, day and hour, lecturer. The rules
+// (js/rules/rules.js) are checked while typing; what is wrong is shown beside the field that
+// fixes it, with other hours that fit. No room is asked for: the manager sets it.
+(() => {
+  const { esc, uid } = App.util, ui = App.ui, { icon } = ui;
+  const T = App.t.request, K = App.t.common, W = App.week, C = App.courses;
+  // Which field fixes a rule that is not met.
+  const FIELD = { slot: 'rq-slot', workday: 'rq-day', blocked: 'rq-slot', conflict: 'rq-slot', lecturer: 'rq-slot' };
 
-    const draft = Object.assign(
-      { semester: W.semesters()[0], day: days[0], start: S[0].start, courseCode: '', type: cfg.sessionTypes[0], lecturer: ctx.user.lecturer || ctx.user.name, purpose: '' },
-      st.draft || {}, st.prefill || {});
-    st.prefill = null;
-
-    // Courses in groups: mechanical engineering, graduate (0038), other faculties.
-    const OTHER = 'other';
-    const courses = App.catalog.courses();
-    const groups = [['הנדסת מכונות', []], ['קורסי מוסמכים (0038)', []], ['פקולטות אחרות', []]];
-    courses.forEach(c => groups[App.catalog.alwaysElective(c.code) ? 1 : App.catalog.technionWide(c.code) ? 2 : 0][1].push(c));
-    const option = c => `<option value="${esc(c.code)}">${esc(c.code)} · ${esc(c.name)} · ${esc(App.courses.fmtCredits(c.credits))} נק"ז</option>`;
-
-    el.innerHTML = `
-      <section class="band head"><div><h1>New request</h1>
-        <p class="muted">Ask for a slot in the weekly schedule. It can be sent to the manager only when the slot passes every rule.</p></div></section>
-      <div class="req">
-        <form id="rq" class="card" autocomplete="off" novalidate>
-          <label for="rq-type">סוג</label>
-          <select id="rq-type" dir="rtl">${cfg.sessionTypes.map(t => `<option value="${esc(t)}">${esc(App.courses.requestType(t))}</option>`).join('')}</select>
-          <label for="rq-sem">Semester</label>
-          <select id="rq-sem" dir="rtl">${W.allSemesters().map(n => `<option value="${n}">${esc(W.semName(n))}</option>`).join('')}</select>
-          <div class="two">
-            <div><label for="rq-day">Day</label>
-              <select id="rq-day">${days.map(d => `<option value="${d}">${esc(W.dayName(d))}</option>`).join('')}</select></div>
-            <div><label for="rq-slot">Time slot</label>
-              <select id="rq-slot">${S.map(s => `<option value="${s.i}">${esc(s.start)}–${esc(s.end)}</option>`).join('')}</select></div>
-          </div>
-          <label for="rq-course">קורס</label>
-          <select id="rq-course" dir="rtl"><option value="">בחירת קורס</option><option value="${OTHER}">אחר (הקלדה ידנית)</option>
-            ${groups.filter(g => g[1].length).map(([name, list]) => `<optgroup label="${esc(name)}">${list.map(option).join('')}</optgroup>`).join('')}</select>
-          <div id="rq-other" dir="rtl" hidden>
-            <div class="two">
-              <div><label for="rq-code">מספר קורס</label><input id="rq-code" inputmode="numeric" maxlength="8" placeholder="00340010"></div>
-              <div><label for="rq-credits">נק"ז</label><input id="rq-credits" inputmode="decimal" maxlength="5" placeholder="3.5"></div>
-            </div>
-            <label for="rq-name">שם קורס</label><input id="rq-name" maxlength="120">
-          </div>
-          <label for="rq-lecturer">מרצה</label>
-          <input id="rq-lecturer" dir="rtl">
-          <label for="rq-purpose">הערות (לא חובה)</label>
-          <textarea id="rq-purpose" dir="rtl" rows="2"></textarea>
-          <button id="send" type="submit" disabled>Send to manager</button>
-          <p id="why" class="small muted" dir="rtl"></p>
+  App.features.register({
+    id: 'request', title: T.title, route: 'request', icon: 'plus', roles: ['requester', 'manager'], nav: u => !u.roles.includes('manager'), order: 20,
+    render(el, ctx) {
+      const cfg = ctx.config, st = ctx.state, slots = W.slots(), days = W.days();
+      const q = Object.assign({ semester: W.semesters()[0], day: days[0], start: slots[0].start, courseCode: '', type: cfg.sessionTypes[0], lecturer: ctx.user.lecturer || ctx.user.name, purpose: '' }, st.draft || {}, st.prefill || {});
+      st.prefill = null;
+      const opts = (list, v) => list.map(([a, t]) => `<option value="${esc(a)}"${String(a) === String(v) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+      el.innerHTML = `${ui.page({ title: T.title, sub: T.sub })}
+        <div class="req"><form id="rq" class="panel" autocomplete="off" novalidate>
+          <fieldset><legend>${T.s1}</legend>
+            <div class="field"><label for="rq-course">${K.course}</label><div id="rq-pick"></div><p class="ferr" id="rq-course-err" hidden></p></div>
+            <div id="rq-other" class="fields"${q.other ? '' : ' hidden'}><div class="two">${ui.field('rq-code', K.courseNo, `<input id="rq-code" inputmode="numeric" maxlength="8" dir="ltr" placeholder="00340010" value="${esc(q.typedCode || '')}">`)}
+              ${ui.field('rq-credits', K.credits, `<input id="rq-credits" inputmode="decimal" maxlength="5" placeholder="3.5" value="${esc(q.typedCredits || '')}">`)}</div>
+              ${ui.field('rq-name', K.courseName, `<input id="rq-name" maxlength="120" value="${esc(q.other ? q.courseName : '')}">`)}</div></fieldset>
+          <fieldset><legend>${T.s2}</legend><div class="two">${ui.field('rq-type', K.type, `<select id="rq-type">${opts(cfg.sessionTypes.map(t => [t, C.requestType(t)]), q.type)}</select>`)}
+            ${ui.field('rq-sem', K.semester, `<select id="rq-sem">${opts(W.allSemesters().map(n => [n, W.semName(n)]), W.semOf(q))}</select>`)}</div></fieldset>
+          <fieldset><legend>${T.s3}</legend><div class="two">${ui.field('rq-day', T.day, `<select id="rq-day">${opts(days.map(d => [d, W.dayName(d)]), q.day)}</select>`)}
+            ${ui.field('rq-slot', T.slot, `<select id="rq-slot">${opts(slots.map(s => [s.i, `${s.start}–${s.end}`]), (W.slotOf(q.start) || slots[0]).i)}</select>`)}</div></fieldset>
+          <fieldset><legend>${T.s4}</legend>${ui.field('rq-lecturer', K.lecturer, `<input id="rq-lecturer" value="${esc(q.lecturer || '')}">`)}
+            ${ui.field('rq-purpose', `${T.purpose} (${K.optional})`, `<textarea id="rq-purpose" rows="2">${esc(q.purpose || '')}</textarea>`)}</fieldset>
         </form>
-        <aside class="card check" dir="rtl" aria-live="polite">
-          <div id="verdict" class="verdict"></div>
-          <ul id="list" class="rules"></ul>
-          <div id="alts"></div>
-        </aside>
-      </div>`;
+        <aside class="panel" aria-label="${T.check}"><h2>${T.check}</h2><div id="verdict" role="status"></div><div id="alts" class="alts"></div><button type="submit" form="rq" id="send" disabled>${T.send}</button></aside></div>`;
+      const $ = s => el.querySelector(s), val = s => $(s).value;
+      let code = q.other ? '' : q.courseCode, other = !!q.other, touched = !!(code || other), sending = false;
 
-    const $ = s => el.querySelector(s);
-    const f = { semester: $('#rq-sem'), day: $('#rq-day'), slot: $('#rq-slot'), courseCode: $('#rq-course'), type: $('#rq-type'), lecturer: $('#rq-lecturer'), purpose: $('#rq-purpose'),
-      code: $('#rq-code'), name: $('#rq-name'), credits: $('#rq-credits') };
-    f.semester.value = W.semOf(draft);
-    if (days.includes(draft.day)) f.day.value = draft.day;
-    f.slot.value = (W.slotOf(draft.start) || S[0]).i;
-    f.courseCode.value = draft.other ? OTHER : courses.some(c => c.code === draft.courseCode) ? draft.courseCode : '';
-    if (draft.other) { f.code.value = draft.typedCode; f.name.value = draft.courseName; f.credits.value = draft.typedCredits; }
-    f.type.value = App.courses.validType(draft.type) ? draft.type : cfg.sessionTypes[0];
-    f.lecturer.value = draft.lecturer || '';
-    f.purpose.value = draft.purpose || '';
+      const read = () => {
+        const s = slots[+val('#rq-slot')], c = other ? null : App.catalog.find(code);
+        const course = other ? { other, typedCode: val('#rq-code'), typedCredits: val('#rq-credits'), courseCode: C.normCode(val('#rq-code')), courseName: val('#rq-name').trim(), credits: C.normCredits(val('#rq-credits')) }
+          : { courseCode: code, courseName: c ? c.name : '', credits: c ? c.credits ?? null : null };
+        return { resourceId: App.resources.noRoomId(), semester: +val('#rq-sem'), day: +val('#rq-day'), start: s.start, end: s.end, ...course,
+          type: val('#rq-type'), lecturer: val('#rq-lecturer').trim(), purpose: val('#rq-purpose'), requesterId: ctx.user.id };
+      };
+      // The next hours that pass every rule, from the chosen one on.
+      function others(x) {
+        const all = days.flatMap(day => slots.map(s => ({ ...x, day, start: s.start, end: s.end }))), from = all.findIndex(c => c.day === x.day && c.start === x.start);
+        return [...all.slice(from + 1), ...all.slice(0, Math.max(from, 0))].filter(c => ctx.rules.available(ctx.rules.evaluate(c))).slice(0, 3);
+      }
+      const courseField = r => (/מרצה/.test(r.message) ? 'rq-lecturer' : !other ? 'rq-course' : /נק"ז/.test(r.message) ? 'rq-credits' : /שם קורס/.test(r.message) ? 'rq-name' : 'rq-code');
 
-    const read = () => {
-      const s = S[+f.slot.value], C = App.courses;
-      const other = f.courseCode.value === OTHER, c = other ? null : App.catalog.find(f.courseCode.value);
-      const course = other
-        ? { other, typedCode: f.code.value, typedCredits: f.credits.value, courseCode: C.normCode(f.code.value), courseName: f.name.value.trim(), credits: C.normCredits(f.credits.value) }
-        : { courseCode: f.courseCode.value, courseName: c ? c.name : '', credits: c ? c.credits ?? null : null };
-      return { resourceId: App.resources.noRoomId(), semester: +f.semester.value, day: +f.day.value, start: s.start, end: s.end, ...course,
-        type: f.type.value, lecturer: f.lecturer.value.trim(), purpose: f.purpose.value, requesterId: ctx.user.id };
-    };
-
-    // The next free slots in the week, starting from the chosen one.
-    function suggest(q) {
-      const all = days.flatMap(day => S.map(s => ({ ...q, day, start: s.start, end: s.end })));
-      const from = all.findIndex(c => c.day === q.day && c.start === q.start);
-      const order = [...all.slice(from + 1), ...all.slice(0, Math.max(from, 0))];
-      return order.filter(c => ctx.rules.available(ctx.rules.evaluate(c))).slice(0, 3);
+      function update() {
+        const x = read(), res = ctx.rules.evaluate(x), bad = res.filter(r => !r.ok), warn = res.filter(r => r.state === 'warn');
+        st.draft = x;
+        const twice = !bad.length && App.actions.isDuplicate(x), ok = !bad.length && !twice;
+        const partial = bad.length && bad.every(r => r.id === 'course');
+        ['rq-course', 'rq-code', 'rq-credits', 'rq-name', 'rq-slot', 'rq-day', 'rq-lecturer'].forEach(id => ui.fieldError(el, id, ''));
+        // An empty form is not yet a mistake: the course is marked once something was chosen.
+        bad.forEach(r => { const id = r.id === 'course' ? courseField(r) : FIELD[r.id]; if (id && (r.id !== 'course' || touched)) ui.fieldError(el, id, r.message); });
+        const list = l => `<ul class="rules">${l.map(r => `<li><b>${esc(r.label)}</b>${esc(r.message)}</li>`).join('')}</ul>`;
+        $('#verdict').innerHTML = ok ? `<div class="note ok">${icon('check')}<div><b>${T.ok}</b>${esc(T.okSub(W.label(x), W.semName(x.semester)))}</div></div>${warn.length ? `<div class="note warn" style="margin-top:8px">${icon('warn')}<div>${list(warn)}</div></div>` : ''}`
+          : twice ? `<div class="note warn">${icon('warn')}<p>${T.twice}</p></div>`
+          : partial ? `<div class="note">${icon('edit')}<div><b>${T.partial}</b>${esc(bad[0].message)}</div></div>`
+          : `<div class="note bad">${icon('warn')}<div><b>${T.no}</b>${list(bad.filter(r => r.id !== 'course'))}</div></div>`;
+        // Other hours can be offered before the course is chosen too.
+        const alts = bad.some(r => FIELD[r.id]) ? (code || other ? others(x) : days.flatMap(day => slots.map(s => ({ ...x, day, start: s.start, end: s.end }))).filter(c => ctx.rules.evaluate(c).every(r => r.ok || r.id === 'course')).filter(c => c.day === x.day).slice(0, 3)) : [];
+        $('#alts').innerHTML = alts.length ? `<h3>${T.alts}</h3>${alts.map((a, i) => `<button type="button" class="ghost" data-i="${i}">${esc(W.dayName(a.day))} ${ui.ltr(a.start + '–' + a.end)}</button>`).join('')}` : '';
+        $('#alts').querySelectorAll('button').forEach(b => { b.onclick = () => { const a = alts[+b.dataset.i]; $('#rq-day').value = a.day; $('#rq-slot').value = W.slotOf(a.start).i; update(); $('#rq-slot').focus(); }; });
+        $('#send').disabled = !ok || sending;
+        return { x, ok };
+      }
+      ui.picker($('#rq-pick'), { id: 'rq-course', courses: App.catalog.courses(), value: code, other: true, onPick: c => {
+        touched = true; other = c === 'other'; code = other ? '' : c.code;
+        $('#rq-other').hidden = !other;
+        if (!other) $('#rq-sem').value = App.catalog.semesterOf(code) || W.semesters()[0];
+        update();
+        if (other) $('#rq-code').focus();
+      } });
+      $('#rq').addEventListener('input', e => { if (e.target.id !== 'rq-course') update(); });
+      $('#rq').onsubmit = async e => {
+        e.preventDefault();
+        const { x, ok } = update();
+        if (!ok || sending) return;
+        const { other: o, typedCode, typedCredits, ...rest } = x, u = ctx.user;
+        sending = true; $('#send').disabled = true; $('#send').textContent = T.sending;
+        try {
+          await App.actions.sendRequest({ id: uid('rq').toLowerCase(), ...rest, purpose: x.purpose.trim() });
+        } catch (err) {
+          sending = false; ctx.toast(T.failed(err.message));
+          if (el.contains($('#send'))) { $('#send').textContent = T.send; update(); }
+          return;
+        }
+        if (App.auth.user() !== u) return;
+        st.draft = null; st.rq = null;
+        ctx.toast(T.sent);
+        ctx.go('requests');
+      };
+      update();
     }
-
-    function update() {
-      const q = read();
-      st.draft = q;
-      $('#rq-other').hidden = !q.other;
-      const res = ctx.rules.evaluate(q);
-      const ok = ctx.rules.available(res);
-      // Only course details missing: nothing is wrong yet, the form is just not complete.
-      const open = res.filter(r => !r.ok), partial = open.length && open.every(r => r.id === 'course');
-      $('#verdict').className = 'verdict ' + (ok ? 'yes' : partial ? 'wait' : 'no');
-      $('#verdict').innerHTML = ok ? `<b>אפשר לשלוח</b><span>${esc(W.label(q))}, כל שבוע · ${esc(W.semName(q.semester))}</span>`
-        : partial ? '<b>חסרים פרטים</b><span>השלימו את הפרטים כדי לשלוח</span>'
-        : '<b>אי אפשר לשלוח</b><span>יש לתקן את מה שמופיע כאן</span>';
-      // Only what needs attention is listed.
-      $('#list').innerHTML = res.filter(r => ['fail', 'wait', 'warn'].includes(r.state)).map(r => `
-        <li class="${r.state}"><i aria-hidden="true"></i><div><b>${esc(r.label)}</b>${r.message ? `<span>${esc(r.message)}</span>` : ''}</div>
-        <em class="sr">${r.state}</em></li>`).join('');
-
-      const alts = ok ? [] : suggest(q);
-      $('#alts').innerHTML = alts.length ? `<p class="small muted">שעות אחרות שאפשר לבקש</p>` +
-        alts.map((a, i) => `<button type="button" class="alt" data-i="${i}">${esc(W.label(a))}</button>`).join('') : '';
-      $('#alts').querySelectorAll('.alt').forEach(b => b.onclick = () => {
-        const a = alts[+b.dataset.i];
-        f.day.value = a.day; f.slot.value = W.slotOf(a.start).i; update();
-      });
-
-      $('#send').disabled = !ok;
-      $('#why').textContent = ok ? '' : 'הכפתור ייפתח כשכל הפרטים יהיו תקינים.';
-      return { q, ok };
-    }
-
-    Object.values(f).forEach(i => i.addEventListener('input', update));
-
-    // The request to send, or null while a rule is not met. planb/web/features.js uses it too.
-    App.requestForm = { build() {
-      const { q, ok } = update();
-      if (!ok) return null;
-      const { other, typedCode, typedCredits, ...rest } = q;
-      return { id: uid('rq'), ...rest, purpose: q.purpose.trim() };
-    } };
-
-    $('#rq').onsubmit = e => {
-      e.preventDefault();
-      const built = App.requestForm.build();
-      // Production: POST /api/requests; the Function re-runs the same rules.
-      if (!built) return;
-      const r = { ...built, requesterName: ctx.user.name, status: 'pending', createdAt: new Date().toISOString() };
-      ctx.store.addRequest(r);
-      ctx.store.sendMail({
-        to: cfg.managerEmail,
-        subject: `Schedule request: ${r.courseName}, ${W.semName(r.semester)}, ${W.label(r)}`,
-        body: `${r.requesterName} asks for every ${W.label(r)}, ${W.semName(r.semester)}: ${r.courseCode} ${r.courseName} (${App.courses.requestType(r.type)}, ${App.courses.fmtCredits(r.credits)} נק"ז), מרצה: ${r.lecturer}.${r.purpose ? ' Notes: ' + r.purpose : ''} All availability rules passed.`
-      });
-      st.draft = null;
-      ctx.toast('Request sent to the manager');
-      ctx.go('requests');
-    };
-
-    update();
-  }
-});
+  });
+})();

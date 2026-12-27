@@ -49,6 +49,7 @@ App.planbConfig = {
 };
 
 App.config.appName = App.planbConfig.appName;
+App.config.appSub = 'הוראה בהנדסת מכונות';
 // The app's own sign-in page (demo accounts and codes) is replaced by planb/web/auth.js.
 App.config.features.login = false;
 App.config.demoAccounts = [];

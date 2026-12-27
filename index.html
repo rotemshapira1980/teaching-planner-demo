@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="he-IL" dir="rtl">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,23 +7,35 @@
 <meta name="robots" content="noindex">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; form-action 'none'; base-uri 'none'">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="css/app.css">
-<script>/* Labels .stack table cells for the phone layout */new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
-<header class="top">
-  <a id="brand" class="brand" href="#schedule">Resource scheduler</a>
-  <nav id="nav" class="scroll"></nav>
-  <div id="who" class="who"></div>
-</header>
-<main id="main"></main>
-<footer class="foot">Prototype: login, requests and email are simulated in this browser. Sample weekly schedule. Run server/sync_server.py (or server/sync_server.ps1 on Windows) and open http://localhost:8000/ to sync bookings with data/events.csv.</footer>
+<a class="skip" href="#main" onclick="event.preventDefault();document.getElementById('main').focus()">דילוג לתוכן</a>
+<aside class="sidebar" id="sidebar">
+  <a id="brand" class="brand" href="#"></a>
+  <nav id="nav" aria-label="תפריט ראשי"></nav>
+  <button type="button" id="collapse" class="collapse"></button>
+</aside>
+<div class="veil" id="veil"></div>
+<div class="work">
+  <header class="top">
+    <button type="button" id="burger" class="iconbtn" aria-label="תפריט" aria-expanded="false" aria-controls="sidebar"></button>
+    <p id="year" class="year"></p>
+    <p id="sync" class="sync" role="status"><i aria-hidden="true"></i><span></span></p>
+    <div id="who" class="who"></div>
+  </header>
+  <div id="banner"></div>
+  <main id="main" tabindex="-1"></main>
+</div>
 <div id="toast" class="toast" role="status"></div>
 
-<!-- Load order: core → config → data → rules → features → boot.
+<!-- Load order: texts → core → config → data → rules → features → boot.
      To add a feature: create js/features/<name>.js and add one script tag. -->
 <script src="js/core/util.js"></script>
+<script src="js/i18n/he.js"></script>
+<script src="js/planb/he.js"></script>
+<script src="js/core/state.js"></script>
 <script src="js/core/csv.js"></script>
 <script src="js/core/courses.js"></script>
 <script src="js/config/app.config.js"></script>
@@ -38,17 +50,23 @@
 <script src="js/core/sync.js"></script>
 <script src="js/core/auth.js"></script>
 <script src="js/planb/auth.js"></script>
+<script src="js/core/permissions.js"></script>
+<script src="js/core/ui.js"></script>
 <script src="js/core/shell.js"></script>
 <script src="js/core/router.js"></script>
 <script src="js/core/registry.js"></script>
 <script src="js/rules/engine.js"></script>
 <script src="js/rules/rules.js"></script>
+<script src="js/core/scheduling.js"></script>
+<script src="js/core/actions.js"></script>
 <script src="js/features/login.js"></script>
+<script src="js/features/home.js"></script>
 <script src="js/features/schedule.js"></script>
 <script src="js/features/request.js"></script>
 <script src="js/features/requests.js"></script>
 <script src="js/features/courses.js"></script>
-<script src="js/features/rules-admin.js"></script>
+<script src="js/features/reports.js"></script>
+<script src="js/features/settings.js"></script>
 <script src="js/planb/features.js"></script>
 <script src="js/planb/exams.js"></script>
 <script src="js/planb/xlsx.js"></script>

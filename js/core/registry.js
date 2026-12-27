@@ -6,7 +6,9 @@
 //   title   nav label (string, or function(user) => string)
 //   route   hash route, e.g. 'schedule' -> #schedule
 //   roles   roles allowed to open it (omit + public:true for login)
-//   nav     show in the top navigation
+//   nav     show in the side menu (true, or function(user) => boolean)
+//   icon    menu icon (App.ui), badge(user) a number beside it
+//   live    draw again when the data changes
 //   order   nav position
 //   render(el, ctx)  draws the page into `el`; ctx = App.ctx()
 App.features = (() => {
@@ -25,9 +27,6 @@ App.features = (() => {
     }
   };
 })();
-
-// Shared transient UI state (e.g. a slot clicked on the schedule pre-fills the form).
-App.state = { prefill: null, resourceId: null };
 
 // The context object handed to every feature.
 App.ctx = () => ({

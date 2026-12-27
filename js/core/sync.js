@@ -5,15 +5,16 @@
 // Anywhere else (e.g. the published artifact) it stays in "browser" mode and the
 // schedule offers Import CSV / Export CSV instead.
 App.sync = (() => {
+  const T = App.t.sync;
   let mode = 'detecting';             // 'detecting' | 'file' | 'browser'
   let rev = null;                     // ETag of the file version we last saw
-  let info = { state: 'wait', text: 'Looking for the sync server…' };
+  let info = { state: 'wait', text: App.t.sync.wait };
   let file = 'data/events.csv';
   const dirty = new Set();            // ids changed here, not yet written to the file
   let pushing = false, again = false, timer = 0, debounce = 0;
 
   const url = () => App.config.syncUrl;
-  const time = () => new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const time = () => new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jerusalem' });
   function set(state, text) { info = { state, text }; App.bus.emit('sync', info); }
 
   // Remote file wins, except for events edited here that are not saved yet.
@@ -30,8 +31,8 @@ App.sync = (() => {
   }
 
   function report(errors, verb) {
-    if (errors.length) set('warn', `${verb} ${time()} · ${errors.length} row(s) skipped: ${errors[0]}`);
-    else set('ok', `${verb} ${file} · ${time()}`);
+    if (errors.length) set('warn', T.skipped(errors.length, errors[0]));
+    else set('ok', verb(time()));
   }
 
   async function pull(first) {
@@ -42,13 +43,14 @@ App.sync = (() => {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
     rev = res.headers.get('ETag');
-    report(merge(text), first ? 'Loaded' : 'Updated from');
+    report(merge(text), first ? T.loaded : T.updated);
     if (dirty.size) push();
   }
 
   async function push() {
     if (pushing) { again = true; return; }
     pushing = true;
+    set('saving', T.saving);
     try {
       for (let tries = 0; tries < 3; tries++) {
         const body = '﻿' + App.csv.stringify(App.store.events());
@@ -62,20 +64,20 @@ App.sync = (() => {
           continue;
         }
         if (res.status === 423) {               // Excel holds a lock on the file
-          set('locked', 'events.csv is open in Excel, so changes can\'t be saved yet. Close it in Excel; retrying…');
+          set('locked', T.locked);
           clearTimeout(timer); timer = setTimeout(push, 3000);
           return;
         }
         if (!res.ok) throw new Error('HTTP ' + res.status);
         rev = res.headers.get('ETag');
         dirty.clear();
-        set('ok', `Saved to ${file} · ${time()}`);
+        set('ok', T.saved(time()));
         return;
       }
-      set('error', 'Could not save: the file keeps changing. Will retry.');
+      set('error', T.changing);
       clearTimeout(timer); timer = setTimeout(push, 3000);
     } catch (e) {
-      set('error', 'Sync server not reachable (' + e.message + '). Retrying…');
+      set('error', T.unreachable);
       clearTimeout(timer); timer = setTimeout(push, 4000);
     } finally {
       pushing = false;
@@ -94,10 +96,10 @@ App.sync = (() => {
       file = j.file || file;
       mode = 'file';
       await pull(true);
-      setInterval(() => pull(false).catch(e => set('error', 'Sync server not reachable (' + e.message + ')')), App.config.syncPollMs);
+      setInterval(() => pull(false).catch(() => set('error', T.unreachable)), App.config.syncPollMs);
     } catch (e) {
       mode = 'browser';
-      set('off', 'Not connected to a file. Use Import CSV / Export CSV to move bookings in and out.');
+      set('off', T.off);
     }
   }
 

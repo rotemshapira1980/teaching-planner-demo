@@ -18,7 +18,7 @@
 // A start time inside a slot snaps to that slot; `end` is taken from the slot.
 App.csv = (() => {
   const { pad, parseYmd } = App.util;
-  const C = () => App.courses;
+  const C = () => App.courses, T = () => App.t.csv;
   const COLS = ['id', 'resource', 'semester', 'day', 'start', 'end', 'courseCode', 'courseName', 'credits', 'type', 'lecturer', 'group'];
   const EN = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -118,11 +118,11 @@ App.csv = (() => {
   function parse(text) {
     const all = table(text);
     const errors = [], warnings = [], added = [];
-    if (!all.length) return { events: [], courses: [], errors: ['The file is empty'], warnings, added, skipped: [] };
+    if (!all.length) return { events: [], courses: [], errors: [T().empty], warnings, added, skipped: [] };
     const idx = indexes(all[0]);
     const missing = ['resource', 'start'].filter(c => idx[c] < 0);
     if (idx.day < 0 && idx.date < 0) missing.push('day');
-    if (missing.length) return { events: [], courses: [], errors: ['Missing column(s): ' + missing.join(', ')], warnings, added, skipped: [] };
+    if (missing.length) return { events: [], courses: [], errors: [T().columns(missing.map(c => ALIASES[c].find(a => /[א-ת]/.test(a)) || c).join(', '))], warnings, added, skipped: [] };
 
     const sems = App.week.semesters();
     const events = [], courses = new Map(), seen = new Set(), cells = new Set();
@@ -136,15 +136,15 @@ App.csv = (() => {
       if (day === null && idx.date >= 0) { const d = normDate(get('date')); day = d ? parseYmd(d).getDay() : null; }
       const slot = App.week.slotAt(normTime(get('start')));
       const courseCode = C().normCode(get('courseCode'));
-      const skip = (why, he) => {
-        errors.push(`Row ${line}: ${why}`);
+      const skip = he => {
+        errors.push(T().row(line, he));
         if (!courseCode && !get('courseName')) return;
         if (C().validCode(courseCode) && get('courseName') && !courses.has(courseCode)) courses.set(courseCode, { code: courseCode, name: get('courseName'), credits: C().normCredits(get('credits')) });
         skipped.push({ id: 'un-' + line + '-' + hashId(r.join('|')), line, why: he, courseCode, courseName: get('courseName'), credits: C().normCredits(get('credits')),
           type: C().normType(get('type')), lecturer: get('lecturer'), room: get('resource'), semester: get('semester'), day, start: slot ? slot.start : '' });
       };
-      if (day === null) return skip(`day not understood "${get('day') || get('date')}"`, get('day') || get('date') ? `יום לא מוכר "${get('day') || get('date')}"` : 'חסר יום');
-      if (!slot) return skip(`start "${get('start')}" is not in any time slot`, get('start') ? `שעה לא מוכרת "${get('start')}"` : 'חסרה שעה');
+      if (day === null) return skip(T().badDay(get('day') || get('date')));
+      if (!slot) return skip(T().badTime(get('start')));
       // No room → the "ללא חדר" room.
       const res = resourceId(get('resource') || App.config.noRoomName, added);
 
@@ -153,15 +153,15 @@ App.csv = (() => {
       const given = semText && (+semDigits || /בחירה|elective/i.test(semText)) ? W.norm(/\d/.test(semText) ? +semDigits : semText) : null;
       const semester = App.catalog.alwaysElective(courseCode) ? W.ELECTIVE : given ?? App.catalog.semesterOf(courseCode);
       if (given !== null && +semDigits && !W.semesters().includes(+semDigits) && given !== W.ELECTIVE)
-        warnings.push(`Row ${line}: semester "${semText}" not known, used ${W.semName(semester)}`);
+        warnings.push(T().row(line, T().semester(semText, W.semName(semester))));
 
       const courseName = get('courseName');
       const credits = C().normCredits(get('credits'));
       const type = C().normType(get('type'));
       const lecturer = get('lecturer');
-      if (!C().validCode(courseCode)) warnings.push(`Row ${line}: no course number`);
-      if (!lecturer && C().needsLecturer(type)) warnings.push(`Row ${line}: no lecturer`);
-      if (!C().validType(type)) warnings.push(`Row ${line}: type "${get('type')}" must be ${App.config.sessionTypes.join(' / ')}`);
+      if (!C().validCode(courseCode)) warnings.push(T().row(line, T().noCode));
+      if (!lecturer && C().needsLecturer(type)) warnings.push(T().row(line, T().noLecturer));
+      if (!C().validType(type)) warnings.push(T().row(line, T().badType(get('type'), App.config.sessionTypes.join(' / '))));
       if (C().validCode(courseCode) && courseName && !courses.has(courseCode)) courses.set(courseCode, { code: courseCode, name: courseName, credits });
 
       const ev = { resourceId: res, semester, day, start: slot.start, end: slot.end, courseCode, courseName, credits, type, lecturer };
@@ -183,16 +183,16 @@ App.csv = (() => {
   // Courses file → { courses, errors }. Needs a course number and a name; credits optional.
   function parseCourses(text) {
     const all = table(text);
-    if (!all.length) return { courses: [], errors: ['The file is empty'] };
+    if (!all.length) return { courses: [], errors: [T().empty] };
     const idx = indexes(all[0]);
-    if (idx.courseCode < 0 || idx.courseName < 0) return { courses: [], errors: ['Need columns for course number and course name (מספר קורס, שם קורס)'] };
+    if (idx.courseCode < 0 || idx.courseName < 0) return { courses: [], errors: [T().courseColumns] };
     const courses = [], errors = [], seen = new Set();
     all.slice(1).forEach((r, i) => {
       const get = c => (idx[c] >= 0 ? (r[idx[c]] || '').trim() : '');
       const code = C().normCode(get('courseCode')), name = get('courseName');
-      if (!C().validCode(code)) return errors.push(`Row ${i + 2}: no course number`);
-      if (!name) return errors.push(`Row ${i + 2}: no course name`);
-      if (seen.has(code)) return errors.push(`Row ${i + 2}: course ${code} appears twice`);
+      if (!C().validCode(code)) return errors.push(T().row(i + 2, T().noCode));
+      if (!name) return errors.push(T().row(i + 2, T().noName));
+      if (seen.has(code)) return errors.push(T().row(i + 2, T().twice(code)));
       seen.add(code);
       courses.push({ code, name, credits: C().normCredits(get('credits')), ...(idx.offered >= 0 ? { offered: C().normOffered(get('offered')) } : {}) });
     });

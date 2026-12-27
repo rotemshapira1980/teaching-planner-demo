@@ -10,126 +10,87 @@
 // The only email the site opens is "request access".
 (() => {
   const { esc } = App.util;
-  const W = () => App.week;
   const P = App.planbConfig;
-  const feat = id => App.features.all().find(f => f.id === id);
   const local = { on: false };                     // true once api/health answers (planb/run.py)
   // `send` starts the request job on GitHub (one place, so tests can replace it).
   App.planb = { local, send: dispatch };
 
-  // ---------------------------------------------------------------- roles ----
-  // Students see the schedule and courses; lecturers and TAs also send requests.
-  ['schedule', 'courses'].forEach(id => { const f = feat(id); if (f) f.roles = [...new Set([...(f.roles || []), 'student'])]; });
-
+  const ui = App.ui, { icon } = ui, T = App.t;
   const mailto = (to, subject, body) =>
     `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body.replace(/\r?\n/g, '\r\n'))}`;
-  const he = html => `<div dir="rtl" class="planb">${html}</div>`;
+  // Said after something was saved: at once on the admin computer, in a minute or two on the site.
+  const soon = text => text + (local.on ? '' : T.online.soon);
 
   // ---------------------------------------------------------------- sign-in ----
   App.features.register({
-    id: 'mslogin', title: 'כניסה', route: 'login', public: true, nav: false, order: 0,
+    id: 'mslogin', title: T.login.title, route: 'login', public: true, nav: false, order: 0,
     render(el) {
-      const st = App.auth.status();
-      const keys = App.auth.mode() === 'keys';
+      const st = App.auth.status(), keys = App.auth.mode() === 'keys', L = T.login;
       el.innerHTML = `
-        <section class="login" dir="rtl"><div class="card">
-          <h1>${esc(P.appName)}</h1>
-          ${keys ? `
-          <form id="keyForm" class="signin">
-            <label for="key">מפתח כניסה</label>
-            <input id="key" autocomplete="off" placeholder="השם המלא בלי רווחים, למשל ישראלישראלי" required>
-            <button ${st.busy ? 'disabled' : ''}>כניסה</button>
-          </form>
+        <section class="login"><div class="panel">
+          <div><h1>${esc(P.appName)}</h1><p class="muted">${esc(App.config.appSub)}</p></div>
+          ${keys ? `<form id="keyForm">
+            ${ui.field('key', L.key, `<input id="key" autocomplete="off" placeholder="${L.keyPh}" required>`, { hint: L.keyHint })}
+            <button>${L.enter}</button></form>` : `<p class="muted">${L.msSub}</p><button type="button" id="ms">${L.ms}</button>`}
           <p id="err" class="err" role="alert">${esc(st.error)}</p>
-          <details id="adminBox" ${st.adminOpen ? 'open' : ''}><summary>כניסת מנהלת</summary>
-            <form id="adminForm" class="signin">
-              <label for="au">שם משתמש</label><input id="au" autocomplete="username" required>
-              <label for="ap">סיסמה</label><input id="ap" type="password" autocomplete="current-password" required>
-              <button ${st.busy ? 'disabled' : ''}>${st.busy ? 'בודק…' : 'כניסה כמנהלת'}</button>
-            </form>
-          </details>` : `
-          <p class="muted">כניסה עם חשבון Microsoft של הטכניון.</p>
-          <button id="ms" class="ms" ${st.busy ? 'disabled' : ''}><span class="mslogo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>${st.busy ? 'מתחבר…' : 'כניסה עם Microsoft'}</button>
-          <p id="err" class="err" role="alert">${esc(st.error)}</p>`}
-          <div id="localAdmin" hidden><div class="or"><span>או</span></div>
-            <button id="la" class="ghost">כניסה כמנהלת במחשב הזה</button>
-            <p class="small muted">זמין רק במחשב שמריץ את planb/run.py.</p></div>
+          ${keys ? `<details id="adminBox"${st.adminOpen ? ' open' : ''}><summary>${L.admin}</summary><form id="adminForm">
+            ${ui.field('au', L.user, '<input id="au" autocomplete="username" required>')}${ui.field('ap', L.pass, '<input id="ap" type="password" autocomplete="current-password" required>')}
+            <button id="adminGo">${L.enterAdmin}</button></form></details>` : ''}
+          <div id="localAdmin" class="stackv" hidden><div class="or">${L.or}</div><button type="button" id="la" class="ghost">${L.local}</button><p class="small muted">${L.localSub}</p></div>
         </div></section>`;
+      const $ = q => el.querySelector(q);
       if (keys) {
-        el.querySelector('#keyForm').onsubmit = e => { e.preventDefault(); App.auth.loginKey(el.querySelector('#key').value); };
-        el.querySelector('#adminForm').onsubmit = e => {
-          e.preventDefault();
-          App.auth.loginAdmin(el.querySelector('#au').value, el.querySelector('#ap').value);
-        };
-        el.querySelector('#adminBox').ontoggle = e => { App.auth.status().adminOpen = e.target.open; };
-      } else {
-        el.querySelector('#ms').onclick = () => App.auth.loginMicrosoft();
-      }
+        $('#keyForm').onsubmit = e => { e.preventDefault(); App.auth.loginKey($('#key').value); };
+        $('#adminForm').onsubmit = e => { e.preventDefault(); App.auth.loginAdmin($('#au').value, $('#ap').value); };
+        $('#adminBox').ontoggle = e => { App.auth.status().adminOpen = e.target.open; };
+      } else $('#ms').onclick = () => App.auth.loginMicrosoft();
       App.auth.isLocalAdminHost().then(ok => {
-        const box = el.querySelector('#localAdmin');
-        if (ok && box) { box.hidden = false; el.querySelector('#la').onclick = () => App.auth.loginLocalAdmin(); }
+        if (ok && $('#localAdmin')) { $('#localAdmin').hidden = false; $('#la').onclick = () => App.auth.loginLocalAdmin(); }
       });
     }
   });
-  App.bus.on('auth-status', () => { if (!App.auth.user()) App.router.render(); });
+  // Only the message and the buttons change, so what was typed stays.
+  App.bus.on('auth-status', st => {
+    const err = document.getElementById('err'), go = document.getElementById('adminGo');
+    if (App.auth.user() || !err) return;
+    err.textContent = st.error;
+    document.querySelectorAll('.login button').forEach(b => { b.disabled = !!st.busy; });
+    if (go) go.textContent = st.busy ? T.login.busy : T.login.enterAdmin;
+  });
 
   // ------------------------------------------- the admin signs in as a lecturer ----
-  const switchTo = async change => {
-    App.state.draft = App.state.prefill = App.state.planDraft = App.state.planOpen = null;     // nothing half-typed moves to the other person
-    const ok = await change();
-    if (ok !== false) App.router.go('schedule');
-    return ok;
-  };
+  // App.state starts again at every switch (state.js), so nothing half-typed moves to the other person.
   async function pickLecturer() {
     const names = ((await App.auth.users()).users || []).filter(u => u.by === 'k' && ['lecturer', 'מרצה'].includes(String(u.r || '').trim().toLowerCase()))
       .map(u => u.n).sort((a, b) => a.localeCompare(b, 'he'));
-    if (!names.length) { App.shell.toast('אין מרצים ברשימת המשתמשים'); return; }
-    document.getElementById('asDlg')?.remove();
-    document.body.insertAdjacentHTML('beforeend', `
-      <dialog id="asDlg" class="card" aria-labelledby="as-h" dir="rtl"><form>
-        <h2 id="as-h">כניסה כמרצה</h2>
-        <p class="muted">המערכת תיפתח כמו שהמרצה רואה אותה. בקשות ותכנון שנתי שיישלחו יישמרו בשם המרצה.</p>
-        <label for="as-who">מרצה</label>
-        <select id="as-who">${names.map(n => `<option>${esc(n)}</option>`).join('')}</select>
-        <p class="err" role="alert"></p>
-        <div class="acts"><button type="button" class="ghost">ביטול</button><button type="submit">כניסה</button></div>
-      </form></dialog>`);
-    const dlg = document.getElementById('asDlg');
-    dlg.querySelector('.ghost').onclick = () => dlg.close();
-    dlg.onclose = () => dlg.remove();
-    dlg.querySelector('form').onsubmit = async e => {
+    if (!names.length) { App.shell.toast(T.as.none); return; }
+    const d = ui.dialog({ title: T.as.enter, body: `<p class="muted">${T.as.sub}</p><form id="asForm">${ui.field('as-who', T.common.lecturer, `<select id="as-who">${names.map(n => `<option>${esc(n)}</option>`).join('')}</select>`)}</form>`,
+      foot: `<button type="button" class="ghost" data-close>${T.common.cancel}</button><button type="submit" form="asForm">${T.login.enter}</button>` });
+    d.$('select').focus();
+    d.$('form').onsubmit = async e => {
       e.preventDefault();
-      if (await switchTo(() => App.auth.loginAs(dlg.querySelector('select').value))) dlg.close();
-      else dlg.querySelector('.err').textContent = 'למרצה הזה יש מפתח אחר מהשם המלא. אפשר להתנתק ולהיכנס עם המפתח.';
+      if (await App.auth.loginAs(d.$('select').value)) { d.close(); App.router.go('home'); }
+      else ui.fieldError(d.el, 'as-who', T.as.otherKey);
     };
-    dlg.showModal();
   }
-  App.bus.on('shell', user => {
-    const out = document.getElementById('logout');
-    if (!out || !user) return;
-    const as = App.auth.isAdminAsLecturer();
-    if (!as && !(App.auth.mode() === 'keys' && user.roles.includes('manager'))) return;
-    out.insertAdjacentHTML('beforebegin', `<button id="asLec" class="${as ? '' : 'ghost'}">${as ? 'חזרה לניהול' : 'כניסה כמרצה'}</button>`);
-    document.getElementById('asLec').onclick = as ? () => switchTo(() => App.auth.backToAdmin()) : pickLecturer;
+  App.shell.extend({
+    year: T.app.year(P.planYearName),
+    account: u => (App.auth.mode() === 'keys' && u.roles.includes('manager') ? [{ id: 'asLec', icon: 'swap', label: T.as.enter, run: pickLecturer }] : []),
+    banner: u => (App.auth.isAdminAsLecturer() ? { id: 'asBack', text: T.as.banner(u.name), label: T.as.back, run: () => { App.auth.backToAdmin(); App.router.go('home'); } } : null)
   });
 
   // ------------------------------------------------------- request access ----
   App.features.register({
-    id: 'access', title: 'בקשת גישה', route: 'access', roles: ['pending'], nav: true, order: 1,
+    id: 'access', title: T.access.title, route: 'access', icon: 'lock', roles: ['pending'], nav: true, order: 1,
     render(el, ctx) {
-      const u = ctx.user;
-      el.innerHTML = he(`
-        <section class="login"><div class="card">
-          <h1>אין לך עדיין גישה</h1>
-          <p>נכנסת בתור <b>${esc(u.name)}</b> (<span dir="ltr">${esc(u.email)}</span>), אבל הכתובת הזאת לא ברשימת המשתמשים.</p>
-          <p class="muted">הכפתור פותח מייל מוכן למנהלת המערכת. אפשר להוסיף בו פרטים לפני השליחה.</p>
-          <a id="ask" class="btn" href="#">שליחת בקשת גישה במייל</a>
-          <p id="noadmin" class="err"></p>
-        </div></section>`);
+      const u = ctx.user, A = T.access;
+      el.innerHTML = `<section class="login"><div class="panel"><h1>${A.head}</h1><p>${A.text} ${ui.ltr(u.email)}</p><p class="muted">${A.sub}</p>
+        <a id="ask" class="btn" href="#">${A.send}</a><p id="noadmin" class="err"></p></div></section>`;
       App.auth.adminEmail().then(to => {
         const a = el.querySelector('#ask');
-        if (!to) { el.querySelector('#noadmin').textContent = 'לא הוגדרה כתובת מנהלת (planb/web/config.js או users.csv).'; a.hidden = true; return; }
-        a.href = mailto(to, `בקשת גישה: ${P.appName}`,
+        if (!a) return;
+        if (!to) { el.querySelector('#noadmin').textContent = A.none; a.hidden = true; return; }
+        a.href = mailto(to, `${A.title}: ${P.appName}`,
           `שלום,\n\nאבקש גישה ל${P.appName}.\n\nשם: ${u.name}\nדוא"ל: ${u.email}\nתפקיד: (מרצה / מתרגל/ת / סטודנט/ית)\nקורסים: \n\nתודה`);
       });
     }
@@ -142,98 +103,30 @@
 
   async function dispatch(action, payload) {
     const g = P.github, data = b64(JSON.stringify(payload));
-    if (!g.dispatchKey) throw new Error('שמירה באתר עוד לא הוגדרה (חסר מפתח GitHub)');
+    if (!g.dispatchKey) throw new Error(T.online.noKey);
     const token = await App.auth.proof(action, data);
-    if (!token) throw new Error('צריך להיכנס מחדש');
+    if (!token) throw new Error(T.login.again);
     const res = await fetch(`https://api.github.com/repos/${g.repo}/actions/workflows/${g.workflow}/dispatches`, {
       method: 'POST',
       headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + g.dispatchKey, 'X-GitHub-Api-Version': '2022-11-28' },
       body: JSON.stringify({ ref: g.ref, inputs: { action, payload: data, token } })
-    });
-    if (res.status !== 204) throw new Error('GitHub ענה ' + res.status);
+    }).catch(() => { throw new Error(T.online.noNet); });
+    if (res.status !== 204) throw new Error(T.online.answer(res.status));
   }
 
-  // Online: "Send" in the request form starts the job instead of saving in this browser.
-  const reqFeat = feat('request');
-  if (reqFeat) {
-    const draw = reqFeat.render;
-    reqFeat.render = (el, ctx) => {
-      draw(el, ctx);
-      if (local.on) return;
-      const $ = s => el.querySelector(s);
-      $('#rq').onsubmit = async e => {
-        e.preventDefault();
-        const r = App.requestForm.build();
-        if (!r) { ctx.toast('המשבצת לא עומדת בכל הכללים'); return; }
-        r.id = r.id.toLowerCase();
-        const btn = $('#send');
-        btn.disabled = true; btn.textContent = 'שולח…';
-        try {
-          await App.planb.send('request', r);
-        } catch (err) {
-          btn.disabled = false; btn.textContent = 'Send to manager';
-          ctx.toast('הבקשה לא נשלחה: ' + err.message);
-          return;
-        }
-        const mine = { ...r, requesterName: ctx.user.name, status: 'pending', createdAt: new Date().toISOString(), sending: true };
-        sessionStorage.setItem(SENT, JSON.stringify([...sentList(), mine]));
-        ctx.store.addRequest(mine);
-        ctx.state.draft = null;
-        ctx.toast('הבקשה נשלחה. היא תופיע אצל המנהלת מיד.');
-        ctx.go('requests');
-      };
-    };
-  }
-
-  // Online: approve / reject in the manager inbox start the job too.
-  const inbox = feat('requests');
-  if (inbox) {
-    const draw = inbox.render;
-    inbox.render = (el, ctx) => {
-      draw(el, ctx);
-      if (local.on) return;
-      el.querySelectorAll('.outbox').forEach(x => x.remove());          // the app's simulated mail
-      el.querySelectorAll('button[data-a]').forEach(btn => btn.onclick = async () => {
-        const r = ctx.store.requests().find(x => x.id === btn.dataset.id);
-        if (!r) return;
-        const approve = btn.dataset.a === 'approve';
-        const payload = { id: r.id };
-        let ev = null;
-        if (approve) {
-          const res = ctx.rules.evaluate({ ...r, ignoreId: r.id }).find(x => x.id === 'conflict');
-          if (res && !res.ok) { ctx.toast('אי אפשר לאשר. ' + res.message); return; }
-          const c = App.courses.info(r);
-          ev = { id: 'ev-' + r.id, semester: W().semOf(r), day: r.day, start: r.start, end: r.end, resourceId: r.resourceId,
-            courseCode: c.code, courseName: c.name, credits: c.credits, type: c.type, lecturer: c.lecturer || r.requesterName };
-          payload.eventCsv = App.csv.stringify([ev]);
-        }
-        el.querySelectorAll('button[data-a]').forEach(x => { x.disabled = true; });
-        try {
-          await App.planb.send(approve ? 'approve' : 'reject', payload);
-        } catch (err) {
-          ctx.toast('לא נשמר: ' + err.message);
-          el.querySelectorAll('button[data-a]').forEach(x => { x.disabled = false; });
-          return;
-        }
-        if (ev) { pending.events.set(ev.id, { row: ev, at: Date.now() }); showEvents(); }
-        ctx.store.updateRequest(r.id, { status: approve ? 'approved' : 'rejected', sending: true });
-        ctx.toast(`${approve ? 'אושר' : 'נדחה'}. מערכת השעות באתר תתעדכן מיד.`);
-      });
-    };
-  }
-
-  // -------------------------------------------------------- after sign-in ----
-  // Online, the rule on/off switches stay on the admin computer (they are per browser).
-  function readOnly() {
-    const f = feat('rules');
-    if (f) f.roles = ['manager-local'];
-  }
-  App.bus.on('auth', u => {
-    App.state.lecturer = (u && u.lecturer) || '';
-    if (!u) return;
-    if (App.sync.mode() === 'browser') readOnly();
-    // (Above: lecturers start in their own view, their courses in every semester.)
-    App.router.render();                            // the router drew before these settings
+  // Online, requests and answers start the job (App.actions calls these). What was answered
+  // here stays answered on the screen until the published file has it (or 10 minutes pass).
+  const answered = new Map();                      // request id → { status, decidedAt, at }
+  App.actions.remote = () => (local.on ? null : {
+    async request(built, shown) {
+      await App.planb.send('request', built);
+      sessionStorage.setItem(SENT, JSON.stringify([...sentList(), { ...shown, sending: true }]));
+    },
+    async decide(r, booking) {
+      await App.planb.send(booking ? 'approve' : 'reject', { id: r.id, ...(booking ? { eventCsv: App.csv.stringify([booking]) } : {}) });
+      answered.set(r.id, { status: booking ? 'approved' : 'rejected', decidedAt: new Date().toISOString(), at: Date.now() });
+      if (booking) { pending.events.set(booking.id, { row: booking, at: Date.now() }); showEvents(); }
+    }
   });
 
   // ------------------------------------------------------------------ data ----
@@ -305,8 +198,8 @@
       busy = true; saves++;
       try {
         const res = await fetch(url, { method: 'PUT', body: text, headers: { 'Content-Type': 'text/csv; charset=utf-8', ...(tag ? { 'If-Match': tag } : {}) } });
-        if (res.status === 409) { tag = res.headers.get('ETag'); last = await res.text(); fromText(last); App.shell.toast('הקובץ השתנה במקום אחר; נטען מחדש.'); return; }
-        if (res.status === 423) { App.shell.toast(url.split('/').pop() + ' פתוח באקסל. סגרו אותו כדי לשמור.'); return; }
+        if (res.status === 409) { tag = res.headers.get('ETag'); last = await res.text(); fromText(last); App.shell.toast(T.sync.reloaded); return; }
+        if (res.status === 423) { App.shell.toast(T.sync.fileLocked(url.split('/').pop())); return; }
         if (res.ok) { tag = res.headers.get('ETag'); last = text; }
       } finally { busy = false; }
     }
@@ -360,16 +253,16 @@
     if (cur.length || !chunks.length) chunks.push(cur);
     const gone = [];
     for (let i = 0; i < remove.length; i += 800) gone.push(remove.slice(i, i + 800));
-    onlineStatus('שומר…');
+    onlineStatus(T.sync.saving, 'saving');
     try {
       for (let i = 0; i < Math.max(chunks.length, gone.length); i++) {
         const part = chunks[i] || [];
         await App.planb.send(action, { csv: part.length ? toCsv(part) : '', remove: gone[i] || [] });
       }
-      onlineStatus('נשמר. כולם יראו את השינוי מיד.');
+      onlineStatus(T.sync.awaiting, 'awaiting');
     } catch (err) {
       [...rows.map(r => r[key]), ...remove].forEach(id => pending[kind].delete(id));
-      App.shell.toast('השינוי לא נשמר: ' + err.message);
+      App.shell.toast(T.common.notSaved(err.message));
       loadPublished();
     }
   }
@@ -407,13 +300,19 @@
   });
 
   // Online: the published copies in data/ (rebuilt by GitHub after every change).
-  let onlineInfo = null;
+  let onlineInfo = null, lastGot = null;
+  const published = at => ({ state: 'ok', text: T.sync.published(ui.dateTime(at)) });
   async function loadPublished() {
     if (App.state.dragging || dirtyEv.size) return;               // an edit is under way here
     loading = true;
     try {
       const get = async f => { const r = await fetch(`data/${f}?t=${Date.now()}`, { cache: 'no-store' }); return r.ok ? r.text() : null; };
       const [ev, co, meta, pubReq] = await Promise.all([get('events.csv'), get('courses.csv'), get('published.json'), get('requests.json')]);
+      const got = [ev, co, pubReq, pending.events.size, pending.courses.size, answered.size].join('\n');
+      const at = meta ? JSON.parse(meta).at : '';
+      // Nothing new and nothing waiting: the open page is not drawn again.
+      if (got === lastGot && !pending.events.size && !pending.courses.size && !answered.size && !sentList().length) return void (onlineInfo = published(at));
+      lastGot = got;
       if (co) pub.courses = CSV.parseCourses(co).courses;
       replaceCourses(overlay('courses', pub.courses, 'code', coText));
       if (ev) {
@@ -422,24 +321,28 @@
         pub.events = parsed.events;
       }
       App.store.replaceEvents(overlay('events', pub.events, 'id', evText));
-      const published = pubReq ? JSON.parse(pubReq).map(r => ({ ...r, semester: +r.semester, day: +r.day,
+      const list = pubReq ? JSON.parse(pubReq).map(r => ({ ...r, semester: +r.semester, day: +r.day,
         credits: r.credits === '' ? null : Number(r.credits) })) : [];
       // Keep what was sent from here until the job has published it (or 10 minutes passed).
-      const ids = new Set(published.map(r => r.id));
+      const ids = new Set(list.map(r => r.id));
+      list.forEach(r => {
+        const a = answered.get(r.id);
+        if (!a) return;
+        if (r.status !== 'pending' || Date.now() - a.at > 10 * 60 * 1000) answered.delete(r.id);
+        else Object.assign(r, { status: a.status, decidedAt: a.decidedAt });
+      });
       const keep = sentList().filter(r => !ids.has(r.id) && Date.now() - Date.parse(r.createdAt) < 10 * 60 * 1000);
       sessionStorage.setItem(SENT, JSON.stringify(keep));
-      replaceRequests([...published, ...keep]);
-      const at = meta ? JSON.parse(meta).at : '';
+      replaceRequests([...list, ...keep]);
       const busy = pending.events.size + pending.courses.size;
-      onlineInfo = { state: 'ok', text: busy ? 'שינויים שלך נשמרים; יופיעו לכולם מיד'
-        : `מערכת השעות המפורסמת${at ? ' · עודכנה ' + new Date(at).toLocaleString('he-IL') : ''}` };
+      onlineInfo = busy ? { state: 'awaiting', text: T.sync.mine } : published(at);
     } catch (e) {
-      onlineInfo = { state: 'error', text: 'לא ניתן לטעון את מערכת השעות: ' + e.message };
+      onlineInfo = { state: 'error', text: T.sync.failed };
     } finally {
       loading = false;
       snapCourses();
+      App.bus.emit('sync', onlineInfo);
     }
-    App.bus.emit('sync', onlineInfo);
   }
 
   const start = App.sync.start, info = App.sync.info;
@@ -452,100 +355,104 @@
       const tick = () => shared.forEach(s => s.pull().catch(() => {}));
       tick(); setInterval(tick, 3000);
     } else {
-      readOnly(); if (App.auth.user()) App.router.render();
       await loadPublished();
       setInterval(loadPublished, 60 * 1000);
     }
   };
 
   // ---------------------------------------------------------------- users ----
-  // The admin adds, changes and removes users on the site. Only salted hashes of
-  // the keys and addresses are published, so the list shows names and roles.
-  // 'keys' mode: users are added by key (default: the name without spaces); the
-  // admin is not in this list (username and password are GitHub secrets).
+  // The admin adds, changes and removes users on the site. Only salted hashes of the keys and
+  // addresses are published, so the list shows names and roles, and a key only when it is the
+  // name without spaces. In 'keys' mode the admin is not in the list (username and password).
   const keysMode = () => App.auth.mode() === 'keys';
-  const ROLE_ALL = [['admin', 'מנהל/ת'], ['lecturer', 'מרצה'], ['ta', 'מתרגל/ת'], ['student', 'סטודנט/ית']];
-  const ROLE_OPTS = ROLE_ALL;
-  const roleName = r => {
+  const roleKey = r => {
     const app = P.roles[String(r).toLowerCase()] || P.roles[r] || [];
-    const key = app.includes('manager') ? 'admin' : app.includes('lecturer') ? 'lecturer' : app.includes('ta') ? 'ta' : app.includes('student') ? 'student' : '';
-    return (ROLE_OPTS.find(o => o[0] === key) || [0, r])[1];
+    return app.includes('manager') ? 'admin' : ['lecturer', 'ta', 'student'].find(k => app.includes(k)) || '';
   };
   const hashOf = async email => [...new Uint8Array(await crypto.subtle.digest('SHA-256',
     new TextEncoder().encode(P.userHashSalt + ':' + email.trim().toLowerCase())))].map(b => b.toString(16).padStart(2, '0')).join('');
   const noSpaces = s => String(s || '').replace(/\s+/g, '');
   const pendingUsers = { add: new Map(), remove: new Set() };        // hash → user; hashes
+  let userRows = null;                             // null: not loaded; 'error'
+
+  async function loadUsers() {
+    try {
+      const res = await fetch('data/users.json?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const keys = keysMode(), list = ((await res.json()).users || []).filter(u => (u.by || 'e') === (keys ? 'k' : 'e'));
+      if (keys) for (const u of list) u.k = (await App.auth.keyHash(noSpaces(u.n))) === u.h ? noSpaces(u.n) : '';
+      const have = new Map(list.map(u => [u.h, u]));
+      pendingUsers.add.forEach((u, h) => { const x = have.get(h); if (x && x.r === u.r && x.n === u.n && (x.l || '') === (u.l || '')) pendingUsers.add.delete(h); });
+      pendingUsers.remove.forEach(h => { if (!have.has(h)) pendingUsers.remove.delete(h); });
+      userRows = [...list.filter(u => !pendingUsers.add.has(u.h)).map(u => ({ ...u, wait: pendingUsers.remove.has(u.h) ? T.users.leaving : '' })),
+        ...[...pendingUsers.add.entries()].map(([h, u]) => ({ ...u, h, wait: T.users.wait }))].sort((a, b) => (a.n || '').localeCompare(b.n || '', 'he'));
+    } catch (e) { if (!Array.isArray(userRows)) userRows = 'error'; }
+    const cur = App.shell.current();
+    if (cur && cur.id === 'users') App.shell.refresh();
+  }
+
+  function editUser(u, ctx) {
+    const U = T.users, keys = keysMode(), roles = Object.entries(U.roles).filter(([k]) => !(keys && k === 'admin'));
+    const d = ui.dialog({ title: u ? U.edit : U.add, body: `<form id="uf" class="fields" autocomplete="off" novalidate>
+        ${ui.field('u-name', U.name, `<input id="u-name" maxlength="120" value="${esc(u ? u.n : '')}">`)}
+        ${keys ? ui.field('u-key', U.key, `<input id="u-key" maxlength="120" placeholder="${U.keyPh}" value="${esc(u ? u.k : '')}">`, { hint: !u ? U.keyHint : u.k ? U.keyWarn : U.keyNeeded })
+          : ui.field('u-email', U.email, `<input id="u-email" type="email" dir="ltr" placeholder="${U.emailPh}">`, { hint: U.hidden })}
+        ${ui.field('u-role', U.role, `<select id="u-role">${roles.map(([k, t]) => `<option value="${k}"${u && roleKey(u.r) === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`)}
+        ${ui.field('u-lect', `${U.lect} (${T.common.optional})`, `<input id="u-lect" maxlength="120" value="${esc(u ? u.l : '')}">`, { hint: U.lectHint })}</form><p class="err" role="alert"></p>`,
+      foot: `<button type="button" class="ghost" data-close>${T.common.cancel}</button><button type="submit" form="uf">${T.common.save}</button>` });
+    const val = id => d.$('#' + id).value.trim();
+    d.$('#u-name').focus();
+    d.$('form').onsubmit = async e => {
+      e.preventDefault();
+      const x = { name: val('u-name'), role: val('u-role'), lecturer: val('u-lect') };
+      if (keys) x.key = noSpaces(val('u-key')) || noSpaces(x.name); else x.email = val('u-email').toLowerCase();
+      const hash = keys ? await App.auth.keyHash(x.key) : await hashOf(x.email);
+      ui.fieldError(d.el, 'u-name', x.name ? '' : U.needName);
+      if (keys) ui.fieldError(d.el, 'u-key', u && !u.k && !val('u-key') ? U.keyNeeded : (!u || u.h !== hash) && userRows.some(r => r.h === hash) ? U.exists : '');
+      else ui.fieldError(d.el, 'u-email', /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(x.email) ? '' : U.needMail);
+      const bad = d.$('[aria-invalid]');
+      if (bad) return bad.focus();
+      const gone = u && u.h !== hash ? [u.h] : [], btn = d.$('[type=submit]');
+      btn.disabled = true;
+      try { await App.planb.send('users', { add: [x], ...(gone.length ? { remove: gone } : {}) }); }
+      catch (err) { btn.disabled = false; d.$('.err').textContent = T.common.notSaved(err.message); return; }
+      pendingUsers.add.set(hash, { n: x.name, r: x.role, l: x.lecturer, k: x.key });
+      gone.forEach(h => pendingUsers.remove.add(h));
+      d.close(); ctx.toast(soon(U.saved)); loadUsers();
+    };
+  }
 
   App.features.register({
-    id: 'users', title: 'משתמשים', route: 'users', roles: ['manager'], nav: true, order: 40,
+    id: 'users', title: T.users.title, route: 'users', icon: 'users', roles: ['manager'], nav: true, order: 40,
     render(el, ctx) {
-      if (local.on) {
-        el.innerHTML = he(`<section class="band head"><div><h1>משתמשים</h1>
-          <p>במחשב הזה רשימת המשתמשים היא הקובץ <b>users.csv</b> בתיקיית הנתונים (פותחים ב-Excel, שומרים, סוגרים).
-          באתר עצמו אפשר לערוך אותה גם בדף הזה.</p>
-          <p class="muted">עמודות: <b>key</b> (מפתח הכניסה; ריק = השם בלי רווחים), <b>name</b>, <b>role</b> (lecturer / ta / student), <b>lecturer</b> (השם במערכת השעות).</p></div></section>`);
-        return;
-      }
-      el.innerHTML = he('<p class="muted">טוען…</p>');
-      fetch('data/users.json?t=' + Date.now(), { cache: 'no-store' }).then(r => (r.ok ? r.json() : { users: [] })).then(async data => {
-        const keys = keysMode();
-        data.users = data.users.filter(u => (u.by || 'e') === (keys ? 'k' : 'e'));
-        if (keys) {                                 // show the key when it is the name without spaces (the usual case)
-          for (const u of data.users) u.k = (await App.auth.keyHash(noSpaces(u.n))) === u.h ? noSpaces(u.n) : '(מפתח מותאם)';
-        }
-        const have = new Set(data.users.map(u => u.h));
-        pendingUsers.add.forEach((u, h) => { if (have.has(h) && data.users.find(x => x.h === h).r === u.r) pendingUsers.add.delete(h); });
-        pendingUsers.remove.forEach(h => { if (!have.has(h)) pendingUsers.remove.delete(h); });
-        const rows = [...data.users.filter(u => !pendingUsers.add.has(u.h)).map(u => ({ ...u, wait: pendingUsers.remove.has(u.h) ? 'מוסר…' : '' })),
-          ...[...pendingUsers.add.entries()].map(([h, u]) => ({ ...u, h, wait: 'נשמר…' }))]
-          .sort((a, b) => (a.n || '').localeCompare(b.n || '', 'he'));
-        el.innerHTML = he(`
-          <section class="band head"><div><h1>משתמשים</h1>
-            <p class="muted">מי יכול להיכנס לאתר ובאיזה תפקיד. שינוי מופיע מיד.</p></div></section>
-          <form id="add" class="card" style="display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;margin:0 0 1rem">
-            ${keys ? '' : `<label>דוא"ל<br><input id="u-email" type="email" required dir="ltr" placeholder="name@example.org"></label>`}
-            <label>שם מלא<br><input id="u-name" required></label>
-            ${keys ? `<label>מפתח כניסה<br><input id="u-key" placeholder="השם בלי רווחים"></label>` : ''}
-            <label>תפקיד<br><select id="u-role">${ROLE_OPTS.filter(([v]) => !(keys && v === 'admin')).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
-            <label>שם במערכת השעות (למרצים, רשות)<br><input id="u-lect"></label>
-            <button>הוספה / עדכון</button>
-          </form>
-          <div class="scroll"><table class="stack">
-            <thead><tr><th>שם</th>${keys ? '<th>מפתח כניסה</th>' : ''}<th>תפקיד</th><th>שם במערכת השעות</th><th></th></tr></thead>
-            <tbody>${rows.map(u => `<tr><td>${esc(u.n || '(ללא שם)')}</td>${keys ? `<td>${esc(u.k || '')}</td>` : ''}<td>${esc(roleName(u.r))}</td><td>${esc(u.l || '')}</td>
-              <td class="act">${u.wait ? `<span class="muted">${u.wait}</span>` : `<button class="ghost" data-del="${esc(u.h)}">הסרה</button>`}</td></tr>`).join('')
-              || `<tr><td colspan="${keys ? 5 : 4}" class="muted">אין עדיין משתמשים.</td></tr>`}</tbody>
-          </table></div>
-          <p class="small muted">${keys
-            ? 'מפתח הכניסה הוא השם המלא בלי רווחים, אלא אם הקלדת מפתח אחר. מסרי אותו למרצה. כניסת המנהלת היא בשם משתמש וסיסמה, ולא מופיעה כאן.'
-            : 'כתובות הדוא"ל לא מוצגות כאן כי הן לא מתפרסמות באתר. לשינוי תפקיד מוסיפים שוב את אותה כתובת עם התפקיד החדש.'}</p>`);
-        const $ = q => el.querySelector(q);
-        if (keys) $('#u-name').oninput = () => { $('#u-key').placeholder = noSpaces($('#u-name').value) || 'השם בלי רווחים'; };
-        $('#add').onsubmit = async e => {
-          e.preventDefault();
-          const u = { name: $('#u-name').value.trim(), role: $('#u-role').value, lecturer: $('#u-lect').value.trim() };
-          if (keys) u.key = noSpaces($('#u-key').value) || noSpaces(u.name);
-          else u.email = $('#u-email').value.trim().toLowerCase();
-          try { await App.planb.send('users', { add: [u] }); } catch (err) { ctx.toast('לא נשמר: ' + err.message); return; }
-          pendingUsers.add.set(keys ? await App.auth.keyHash(u.key) : await hashOf(u.email), { n: u.name, r: u.role, l: u.lecturer, k: u.key });
-          ctx.toast('נשמר. המשתמש יוכל להיכנס מיד.');
-          App.router.render();
-        };
-        el.querySelectorAll('button[data-del]').forEach(b => b.onclick = async () => {
-          const u = data.users.find(x => x.h === b.dataset.del);
-          if (!confirm(`להסיר את ${u && u.n ? u.n : 'המשתמש'}?`)) return;
-          try { await App.planb.send('users', { remove: [b.dataset.del] }); } catch (err) { ctx.toast('לא נשמר: ' + err.message); return; }
-          pendingUsers.remove.add(b.dataset.del);
-          App.router.render();
-        });
-      });
+      const U = T.users, st = ctx.state.us = ctx.state.us || { q: '', role: '', asked: false }, keys = keysMode();
+      if (!st.asked) { st.asked = true; loadUsers(); }
+      const head = ui.page({ title: U.title, sub: local.on ? U.localSub : U.sub, actions: local.on ? '' : `<button type="button" id="new">${icon('plus')}${U.add}</button>` });
+      if (!Array.isArray(userRows)) { el.innerHTML = head + (userRows ? ui.empty(U.failed) : `<p class="muted">${T.common.loading}</p>`); return; }
+      const words = ui.plain(st.q).split(' ').filter(Boolean);
+      const rows = userRows.filter(u => (!st.role || roleKey(u.r) === st.role) && words.every(w => ui.plain(`${u.n} ${u.l || ''}`).includes(w)));
+      el.innerHTML = `${head}<div class="bar"><div class="searchbox">${icon('search')}<input id="us-q" type="search" aria-label="${T.common.search}" placeholder="${U.ph}" value="${esc(st.q)}"></div>
+          <div class="filters"><select id="us-role" aria-label="${U.role}"><option value="">${U.allRoles}</option>${Object.entries(U.roles).filter(([k]) => userRows.some(u => roleKey(u.r) === k)).map(([k, t]) => `<option value="${k}"${st.role === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+          <p class="muted small" role="status">${T.common.results(rows.length)}</p></div>
+        ${ui.table({ caption: U.title, rows, none: ui.empty(U.none), cols: [{ t: U.name, c: u => `<b>${esc(u.n || U.noName)}</b>` }, { t: U.role, c: u => esc(U.roles[roleKey(u.r)] || u.r) },
+          ...(keys ? [{ t: U.key, c: u => (u.k ? esc(u.k) : `<span class="muted">${U.custom}</span>`) }] : []), { t: U.lect, c: u => esc(u.l || T.common.none) },
+          ...(local.on ? [] : [{ t: '', cls: 'act', c: u => (u.wait ? `<span class="muted">${u.wait}</span>` : `<span class="rowacts"><button type="button" class="iconbtn" data-del="${esc(u.h)}" aria-label="${U.remove}: ${esc(u.n)}" title="${U.remove}">${icon('trash')}</button><button type="button" class="ghost compact" data-edit="${esc(u.h)}" aria-label="${T.common.edit}: ${esc(u.n)}">${T.common.edit}</button></span>`) }])] })}
+        <p class="small muted" style="margin-top:12px">${keys ? U.admin : U.hidden}</p>`;
+      const $ = q => el.querySelector(q), byHash = h => userRows.find(u => u.h === h);
+      $('#us-q').oninput = e => { st.q = e.target.value; App.shell.refresh(); };
+      $('#us-role').onchange = e => { st.role = e.target.value; App.shell.refresh(); };
+      if ($('#new')) $('#new').onclick = () => editUser(null, ctx);
+      el.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => editUser(byHash(b.dataset.edit), ctx); });
+      el.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
+        const u = byHash(b.dataset.del);
+        if (!await ui.confirm({ title: U.removeQ(u.n || U.noName), text: U.removeText, ok: U.remove, danger: true })) return;
+        try { await App.planb.send('users', { remove: [u.h] }); } catch (err) { ctx.toast(T.common.notSaved(err.message)); return; }
+        pendingUsers.remove.add(u.h);
+        ctx.toast(soon(U.removed)); loadUsers();
+      }; });
     }
   });
 
-  Object.assign(App.planb, { csvRows, cell });     // used by plan.js
-
-  // --------------------------------------------------------------- footer ----
-  const foot = document.querySelector('.foot');
-  if (foot) foot.textContent = '';
+  Object.assign(App.planb, { csvRows, cell, soon });     // used by plan.js
   App.auth.handleRedirect();
 })();

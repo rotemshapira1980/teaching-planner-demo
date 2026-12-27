@@ -92,6 +92,11 @@
   let usersChanged = false;
   App.bus.on('auth', u => { if (!u && usersChanged) location.reload(); });
 
+  // ---- texts about saving: here nothing leaves this browser ----
+  const here = 'נשמר בדפדפן הזה בלבד';
+  Object.assign(App.t.sync, { awaiting: here, mine: here, published: () => 'נתונים בדויים · נשמר בדפדפן הזה בלבד' });
+  App.t.online.soon = ' השינוי נשמר בדפדפן הזה בלבד.';
+
   // ---- sign-in: one click per role, and no password field (so nobody types a real one) ----
   const login = App.features.find('login');
   const draw = login.render;
@@ -99,25 +104,26 @@
     draw(el, ctx);
     el.querySelector('#adminBox').remove();
     el.querySelector('#keyForm').insertAdjacentHTML('beforebegin', `
-      <div class="demologin"><p>בחרו תפקיד להתנסות. אפשר להתנתק ולהחליף תפקיד בכל רגע.</p>
+      <div class="stackv"><p>בחרו תפקיד להתנסות. אפשר להתנתק ולהחליף תפקיד בכל רגע.</p>
         <button type="button" id="demoAdmin">כניסה כמנהלת לדוגמה</button>
         ${PEOPLE.map(([n, r]) => `<button type="button" class="ghost" data-who="${esc(n)}">${esc(n)} · ${esc(r)}</button>`).join('')}
-        <div class="or"><span>או עם מפתח, כמו באתר האמיתי</span></div></div>`);
+        <div class="or">או עם מפתח, כמו באתר האמיתי</div></div>`);
     el.querySelector('#key').placeholder = 'למשל נועהתפוז';
     el.querySelector('#demoAdmin').onclick = () => App.auth.finish('מנהלת לדוגמה', [ADMIN], 'demo');
     el.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => App.auth.loginKey(b.dataset.who); });
   };
 
   // ---- the strip above every page ----
-  document.body.insertAdjacentHTML('afterbegin', `<div class="demobar" dir="rtl"><span><b>הדגמה.</b> השמות והשיבוצים בדויים.
-    שינויים נשמרים רק בדפדפן הזה, ואף אחד אחר לא רואה אותם.</span><button type="button" class="ghost">איפוס ההדגמה</button></div>`);
-  document.querySelector('.demobar button').onclick = () => {
-    if (!confirm('למחוק את השינויים שעשיתם ולהתחיל מחדש?')) return;
+  const strip = document.createElement('div');
+  strip.className = 'demobar';
+  strip.innerHTML = '<span><b>הדגמה.</b> הנתונים בדויים ונשמרים רק בדפדפן הזה.</span><button type="button" class="link">איפוס</button>';
+  document.querySelector('.work').prepend(strip);
+  strip.querySelector('button').onclick = async () => {
+    if (!await App.ui.confirm({ title: 'לאפס את ההדגמה?', text: 'כל השינויים שעשיתם בדפדפן הזה יימחקו, וההדגמה תתחיל מחדש.', ok: 'איפוס', danger: true })) return;
     [localStorage, sessionStorage].forEach(s => Object.keys(s).filter(k => k.startsWith('demo.')).forEach(k => s.removeItem(k)));
     location.reload();
   };
   document.head.insertAdjacentHTML('beforeend', `<style>
-    .demobar{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:center;padding:.45rem 1rem;background:#ffe9a8;color:#3a2c00;font-size:.9rem}
-    .demobar button{padding:.2rem .7rem;font-size:.85rem;color:#3a2c00;background:transparent;border:1px solid #3a2c00}
-    .demologin{display:grid;gap:.5rem;margin-bottom:.5rem}</style>`);
+    .demobar{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:center;justify-content:center;padding:6px 16px;background:var(--warn-bg);color:var(--warn);font-size:14px;border-bottom:1px solid var(--line)}
+    .demobar button{color:inherit}</style>`);
 })();

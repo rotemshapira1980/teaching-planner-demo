@@ -11,21 +11,20 @@
 (() => {
   const { esc } = App.util;
   const P = App.planbConfig, C = App.courses;
-  const { csvRows, cell, local } = App.planb;
+  const { csvRows, cell, local, soon } = App.planb;
+  const ui = App.ui, { icon, ltr } = ui, T = App.t.plan, K = App.t.common;
   const seasons = App.config.seasons;
   const COLS = ['id', 'year', 'season', 'lecturer', 'courseCode', 'courseName', 'credits', 'userId', 'updatedAt', 'status', 'decidedAt'];
-  const STATUS = { approved: 'אושר', rejected: 'נדחה', '': 'ממתין' };
-  const OTHER = 'other', MAX = 30;
-  const he = html => `<div dir="rtl" class="planb">${html}</div>`;
-  const sum = list => list.reduce((n, r) => n + (Number(r.credits) || 0), 0);
-  const when = iso => (iso ? new Date(iso).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const STATUS = T.status, MAX = 30;
+  const sum = list => Math.round(list.reduce((n, r) => n + (Number(r.credits) || 0), 0) * 10) / 10;
+  const when = ui.dateTime;
 
   // ---------------------------------------------------------------- data ----
   let plans = [], state = 'loading';               // loading | ok | error
   // The file has the season in Hebrew, for reading in Excel; here it is winter / spring.
   const fromFile = o => ({ ...o, season: C.normOffered(o.season), credits: C.normCredits(o.credits),
     status: ['approved', 'rejected'].includes(o.status) ? o.status : '', decidedAt: o.decidedAt || '' });
-  const chip = r => `<span class="chip ${r.status || 'pending'}">${STATUS[r.status]}</span>`;
+  const chip = r => ui.chip(r.status || 'pending', STATUS[r.status]);
   const toCsv = list => '\ufeff' + [COLS.join(','), ...list.map(r => COLS.map(k =>
     cell(k === 'season' ? (seasons.find(s => s.id === r.season) || { name: '' }).name : r[k])).join(','))].join('\r\n') + '\r\n';
   function fromCsv(text) {
@@ -75,8 +74,20 @@
   }
   // A form with choices that were not sent yet is not redrawn under the user's hands.
   function redraw() {
-    const cur = App.shell.current();
-    if (cur && cur.id === 'plan' && !App.state.planDraft) App.router.render();
+    const cur = App.shell.current(), id = cur && cur.id;
+    if (!App.auth.user() || !['plan', 'home', 'reports'].includes(id)) return;
+    if (id === 'plan' && !App.can('plan.decide') && (draftOf(App.auth.user()) || Object.values(App.state.planOther || {}).some(Boolean))) return;
+    if (document.querySelector('#main input[aria-expanded=true]')) return void setTimeout(redraw, 1000);
+    App.shell.refresh();
+  }
+
+  // ---- choices not sent yet: kept in this tab, for this user, until sent or signed out ----
+  const DRAFT = 'demo.draft';
+  function draftOf(u) {
+    try { const d = JSON.parse(sessionStorage.getItem(DRAFT)); return d && d.userId === u.id && d.year === P.planYear ? d.rows : null; } catch (e) { return null; }
+  }
+  function setDraft(u, rows) {
+    if (rows) sessionStorage.setItem(DRAFT, JSON.stringify({ userId: u.id, year: P.planYear, rows })); else sessionStorage.removeItem(DRAFT);
   }
 
   // The local file: read it, change it (list → new list), write; again if it changed meanwhile.
@@ -90,10 +101,10 @@
       const w = await fetch('api/plans.csv', { method: 'PUT', body: toCsv(next),
         headers: { 'Content-Type': 'text/csv; charset=utf-8', ...(tag ? { 'If-Match': tag } : {}) } });
       if (w.ok) { plans = next; return; }
-      if (w.status === 423) throw new Error('plans.csv פתוח באקסל');
+      if (w.status === 423) throw new Error(T.locked);
       if (w.status !== 409) throw new Error('HTTP ' + w.status);
     }
-    throw new Error('הקובץ השתנה כמה פעמים; נסו שוב');
+    throw new Error(T.busy);
   }
 
   const same = (r, c) => text([r]) === text([c]);
@@ -124,144 +135,86 @@
 
   // ------------------------------------------------------------ the page ----
   App.features.register({
-    id: 'plan', title: 'תכנון הוראה שנתי', route: 'plan', roles: ['lecturer', 'manager'], nav: true, order: 15,
+    id: 'plan', title: T.title, route: 'plan', icon: 'plan', roles: ['lecturer', 'manager'], nav: true, order: 15,
+    badge: u => (u.roles.includes('manager') ? thisYear().filter(r => !r.status).length : 0),
     render(el, ctx) {
-      if (state !== 'ok') {
-        el.innerHTML = he(`<section class="band head"><div><h1>תכנון הוראה שנתי</h1><p class="${state === 'error' ? 'err' : 'muted'}">${
-          state === 'error' ? 'לא ניתן לטעון את התכנון. נסו לרענן את הדף.' : 'טוען…'}</p></div></section>`);
-        return;
-      }
-      if (ctx.user.roles.includes('manager')) overview(el, ctx); else form(el, ctx);
+      if (state !== 'ok') { el.innerHTML = ui.page({ title: T.title }) + (state === 'error' ? ui.empty(T.loadErr, T.loadErrSub) : `<p class="muted">${K.loading}</p>`); return; }
+      if (App.can('plan.decide')) overview(el, ctx); else form(el, ctx);
     }
   });
-
-  function courseOptions() {
-    const groups = [['הנדסת מכונות', []], ['קורסי מוסמכים (0038)', []], ['פקולטות אחרות', []]];
-    App.catalog.courses().forEach(c => groups[App.catalog.alwaysElective(c.code) ? 1 : App.catalog.technionWide(c.code) ? 2 : 0][1].push(c));
-    return `<option value="">בחירת קורס</option><option value="${OTHER}">קורס אחר (הקלדה ידנית)</option>` +
-      groups.filter(g => g[1].length).map(([name, list]) => `<optgroup label="${esc(name)}">${list.map(c =>
-        `<option value="${esc(c.code)}">${esc(c.code)} · ${esc(c.name)} · ${esc(C.fmtCredits(c.credits))} נק"ז</option>`).join('')}</optgroup>`).join('');
-  }
-  const creditOptions = '<option value="">בחירה</option>' + Array.from({ length: 21 }, (_, i) => `<option>${i / 2}</option>`).join('');
+  const thisYear = () => plans.filter(r => r.year === P.planYear);
 
   // ---- lecturers ----
   function form(el, ctx) {
-    const u = ctx.user;
-    const saved = plans.filter(r => mine(r, u));
-    const chosen = (App.state.planDraft || saved).map(r => ({ season: r.season, courseCode: r.courseCode, courseName: r.courseName, credits: r.credits }));
-    const dirty = !!App.state.planDraft;
-    const options = courseOptions();
-    // Empty fields per season: at least two courses are offered; "+" adds more. An entry
-    // is null, or what was typed by hand in that field so far.
-    const open = App.state.planOpen = App.state.planOpen || {};
-    seasons.forEach(s => {
-      const o = open[s.id] = open[s.id] || [], n = chosen.filter(c => c.season === s.id).length;
-      while (n + o.length < 2) o.push(null);
-    });
-    el.innerHTML = he(`
-      <section class="band head"><div><h1>תכנון הוראה שנתי</h1>
-        <p class="muted">שנת הלימודים ${esc(P.planYearName)}. בחרו את הקורסים שתרצו ללמד בכל סמסטר, אחד או יותר, ולחצו על "שליחה". אין צורך לציין ימים ושעות.</p></div></section>
-      <div class="planyear">${seasons.map(s => {
-        const list = chosen.filter(c => c.season === s.id);
-        const slot = (o, k) => {
-          const id = `pl-${s.id}-${k}`;
-          return `
-          <form class="slot" data-k="${k}" autocomplete="off" novalidate>
-            <label for="${id}">קורס ${list.length + k + 1}${list.length + k ? ' (לא חובה)' : ''}</label>
-            <select id="${id}" data-f="course">${options}</select>
-            <div data-other hidden>
-              <div class="two">
-                <div><label for="${id}-code">מספר קורס</label><input id="${id}-code" data-f="code" inputmode="numeric" maxlength="8" placeholder="00340010"></div>
-                <div><label for="${id}-cred">נק"ז</label><select id="${id}-cred" data-f="credits">${creditOptions}</select></div>
-              </div>
-              <label for="${id}-name">שם קורס</label><input id="${id}-name" data-f="name" maxlength="120">
-              <button type="submit" class="ghost">הוספה לרשימה</button>
-            </div>
-            <p class="err" role="alert"></p>
-          </form>`; };
-        return `
-        <div class="card" data-season="${s.id}">
-          <h2>סמסטר ${esc(s.name)}</h2>
-          <ul class="picked">${list.map((c, i) => `
-            <li><div><small class="muted">קורס ${i + 1}</small><b>${esc(c.courseName)}</b><span>${esc(c.courseCode)} · ${esc(C.fmtCredits(c.credits))} נק"ז</span></div>
-              ${(r => (r ? chip(r) : ''))(saved.find(r => same(r, c)))}
-              <button type="button" class="ghost" data-del="${esc(c.courseCode)}" aria-label="הסרת ${esc(c.courseName)}">הסרה</button></li>`).join('')}</ul>
-          ${open[s.id].map(slot).join('')}
-          <button type="button" class="ghost more" ${chosen.length >= MAX || open[s.id].length >= 5 ? 'disabled' : ''}>+ הוספת קורס נוסף</button>
-          ${list.length ? `<p class="small muted">${list.length === 1 ? 'קורס אחד' : list.length + ' קורסים'} · ${sum(list)} נק"ז</p>` : ''}
-        </div>`; }).join('')}</div>
-      <div class="planbar">
-        <button id="pl-send" ${dirty ? '' : 'disabled'}>${saved.length ? 'שליחת העדכון' : 'שליחה'}</button>
-        <p class="muted" role="status">${dirty ? 'יש בחירות שעוד לא נשלחו.' : saved.length ? `התכנון נשלח ב-${esc(when(saved[0].updatedAt))}. אפשר לשנות ולשלוח שוב.` : 'התכנון עוד לא נשלח.'}</p>
-      </div>`);
+    const u = ctx.user, saved = plans.filter(r => mine(r, u)), draft = draftOf(u), dirty = !!draft;
+    const chosen = (draft || saved).map(r => ({ season: r.season, courseCode: r.courseCode, courseName: r.courseName, credits: r.credits }));
+    const typed = ctx.state.planOther = ctx.state.planOther || {};     // season → a course typed by hand, not added yet
+    const courses = App.catalog.courses();
+    el.innerHTML = `${ui.page({ title: T.title, sub: `${esc(T.year(P.planYearName))}. ${T.sub}` })}
+      <div class="seasons">${seasons.map(s => {
+        const list = chosen.filter(c => c.season === s.id), o = typed[s.id], id = 'pl-' + s.id;
+        return `<section class="panel" data-season="${s.id}"><div class="phead"><h2>${esc(T.season(s.name))}</h2><span class="muted small">${list.length ? T.total(list.length, sum(list)) : ''}</span></div>
+          ${list.length ? `<ul class="picked">${list.map(c => { const r = saved.find(x => same(x, c)); return `<li><div><b>${esc(c.courseName)}</b><small class="muted">${ltr(c.courseCode)} · ${esc(C.fmtCredits(c.credits))} ${K.credits}</small></div>
+            ${r ? chip(r) : `<span class="chip">${T.fresh}</span>`}<button type="button" class="iconbtn" data-del="${esc(c.courseCode)}" aria-label="${T.remove}: ${esc(c.courseName)}" title="${T.remove}">${icon('trash')}</button></li>`; }).join('')}</ul>` : `<p class="muted" style="margin-bottom:16px">${T.none}</p>`}
+          <div class="field"><label for="${id}">${T.add}</label><div data-pick></div><p class="ferr" id="${id}-err" hidden></p></div>
+          ${o ? `<form class="fields" style="margin-top:16px" autocomplete="off" novalidate><h3>${T.other}</h3><div class="two">${ui.field(id + '-code', K.courseNo, `<input id="${id}-code" data-f="code" inputmode="numeric" maxlength="8" dir="ltr" placeholder="00340010" value="${esc(o.code)}">`)}
+            ${ui.field(id + '-credits', K.credits, `<input id="${id}-credits" data-f="credits" inputmode="decimal" maxlength="5" placeholder="3.5" value="${esc(o.credits)}">`)}</div>
+            ${ui.field(id + '-name', K.courseName, `<input id="${id}-name" data-f="name" maxlength="120" value="${esc(o.name)}">`)}
+            <div class="tools"><button type="submit">${T.addOther}</button><button type="button" class="ghost" data-cancel>${K.cancel}</button></div></form>` : ''}</section>`; }).join('')}</div>
+      <div class="sendbar"><p role="status">${dirty ? `<b>${T.dirty}</b>` : saved.length ? esc(T.sentAt(when(saved[0].updatedAt))) : T.never}${chosen.length ? `<br><span class="muted small">${T.year2(chosen.length, sum(chosen))}</span>` : ''}</p>
+        ${dirty ? `<button type="button" class="ghost" id="pl-discard">${T.discard}</button>` : ''}<button type="button" id="pl-send"${dirty ? '' : ' disabled'}>${saved.length ? T.update : T.send}</button></div>`;
 
-    // After a change: draw again and go on from the season's next empty field.
-    const show = (season, last) => {
-      form(el, ctx);
-      const all = el.querySelectorAll(`[data-season="${season}"] .slot > select`);
-      const next = (last ? all[all.length - 1] : all[0]) || el.querySelector(`[data-season="${season}"] .more`);
-      if (next) next.focus();
+    const change = (list, season) => { setDraft(u, text(list) === text(saved) ? null : list); App.shell.refresh(); const i = document.getElementById('pl-' + season); if (i) i.focus(); };
+    const add = (season, c) => {
+      if (chosen.some(x => x.season === season && x.courseCode === c.courseCode)) return ui.fieldError(el, 'pl-' + season, T.twice);
+      if (chosen.length >= MAX) return ui.fieldError(el, 'pl-' + season, T.max(MAX));
+      typed[season] = null;
+      change([...chosen, { season, ...c }], season);
     };
-    const change = (list, season) => { App.state.planDraft = text(list) === text(saved) ? null : list; show(season); };
     el.querySelectorAll('[data-season]').forEach(box => {
-      const season = box.dataset.season;
-      box.querySelectorAll('.slot').forEach(f => {
-        const k = +f.dataset.k, $ = n => f.querySelector(`[data-f="${n}"]`);
-        const err = m => { f.querySelector('.err').textContent = m; };
-        const add = c => {
-          if (chosen.some(x => x.season === season && x.courseCode === c.courseCode)) { if ($('course').value !== OTHER) $('course').value = ''; return err('הקורס כבר ברשימה של הסמסטר הזה.'); }
-          if (chosen.length >= MAX) return err(`אפשר לבחור עד ${MAX} קורסים.`);
-          open[season].splice(k, 1);
-          change([...chosen, { season, ...c }], season);
-        };
-        // What was typed by hand stays when another field is filled or added.
-        const keep = () => { open[season][k] = $('course').value === OTHER ? { code: $('code').value, name: $('name').value, credits: $('credits').value } : null; };
-        const typed = open[season][k];
-        if (typed) {
-          $('course').value = OTHER; f.querySelector('[data-other]').hidden = false;
-          ['code', 'name', 'credits'].forEach(n => { $(n).value = typed[n]; });
-        }
-        f.oninput = keep;
-        $('course').onchange = () => {
-          err(''); keep();
-          const v = $('course').value;
-          f.querySelector('[data-other]').hidden = v !== OTHER;
-          if (v === OTHER) return $('code').focus();
-          const c = v && App.catalog.find(v);
-          if (c) add({ courseCode: c.code, courseName: c.name, credits: c.credits ?? null });
-        };
-        f.onsubmit = e => {
-          e.preventDefault();
-          if ($('course').value !== OTHER) return;
-          const code = $('code').value.trim(), name = $('name').value.trim(), credits = $('credits').value;
-          if (!/^\d{3,8}$/.test(code)) return err('מספר קורס: ספרות בלבד, 3 עד 8.');
-          const known = App.catalog.find(code);
-          if (known) { ctx.toast(`קורס ${known.code} נמצא ברשימה, והפרטים נלקחו ממנה.`); return add({ courseCode: known.code, courseName: known.name, credits: known.credits ?? null }); }
-          if (!name) return err('הוסיפו שם קורס.');
-          if (credits === '') return err('בחרו נק"ז.');
-          add({ courseCode: C.normCode(code), courseName: name, credits: Number(credits) });
-        };
-      });
-      box.querySelector('.more').onclick = () => { open[season].push(null); show(season, true); };
-      box.querySelectorAll('[data-del]').forEach(b => b.onclick = () =>
-        change(chosen.filter(x => !(x.season === season && x.courseCode === b.dataset.del)), season));
+      const season = box.dataset.season, id = 'pl-' + season, f = box.querySelector('form'), v = n => f.querySelector(`[data-f="${n}"]`).value.trim();
+      const pick = ui.picker(box.querySelector('[data-pick]'), { id, courses, other: true, onPick: c => {
+        if (c === 'other') { typed[season] = { code: '', name: '', credits: '' }; App.shell.refresh(); document.getElementById(id + '-code').focus(); return; }
+        add(season, { courseCode: c.code, courseName: c.name, credits: c.credits ?? null });
+      } });
+      box.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
+        const c = chosen.find(x => x.season === season && x.courseCode === b.dataset.del), was = saved.find(r => same(r, c));
+        if (was && was.status === 'approved' && !await ui.confirm({ title: T.apprQ, text: T.apprText(c.courseName), ok: T.remove, danger: true })) return;
+        if (App.auth.user() === u) change(chosen.filter(x => x !== c), season);
+      }; });
+      if (!f) return;
+      f.oninput = () => { typed[season] = { code: v('code'), name: f.querySelector('[data-f=name]').value, credits: v('credits') }; };
+      f.querySelector('[data-cancel]').onclick = () => { typed[season] = null; App.shell.refresh(); document.getElementById(id).focus(); };
+      f.onsubmit = e => {
+        e.preventDefault();
+        const code = v('code'), name = v('name'), credits = C.normCredits(v('credits')), known = /^\d{3,8}$/.test(code) && App.catalog.find(code);
+        if (known) { ctx.toast(T.found(known.code)); return add(season, { courseCode: known.code, courseName: known.name, credits: known.credits ?? null }); }
+        ui.fieldError(el, id + '-code', /^\d{3,8}$/.test(code) ? '' : T.badCode);
+        ui.fieldError(el, id + '-name', name ? '' : T.noName);
+        ui.fieldError(el, id + '-credits', credits == null ? T.noCred : '');
+        const bad = f.querySelector('[aria-invalid]');
+        if (bad) return bad.focus();
+        add(season, { courseCode: C.normCode(code), courseName: name, credits });
+      };
     });
+    const undo = el.querySelector('#pl-discard');
+    if (undo) undo.onclick = () => { setDraft(u, null); App.shell.refresh(); };
     el.querySelector('#pl-send').onclick = async e => {
-      if (!chosen.length && !confirm('הרשימה ריקה. לבטל את התכנון ששלחת?')) return;
-      const btn = e.target;
-      el.querySelectorAll('button, select, input').forEach(x => { x.disabled = true; });
-      btn.textContent = 'שולח…';
+      const btn = e.currentTarget;
+      if (!chosen.length && !await ui.confirm({ title: T.emptyQ, text: T.emptyText, ok: T.emptyGo, danger: true })) return;
+      el.querySelectorAll('button, input').forEach(x => { x.disabled = true; });
+      btn.textContent = T.sending;
       try {
         await submit(u, chosen);
       } catch (x) {
-        ctx.toast('התכנון לא נשלח: ' + x.message);
-        if (App.auth.user() === u && el.contains(btn)) form(el, ctx);
+        ctx.toast(T.failed(x.message));
+        if (App.auth.user() === u) App.shell.refresh();
         return;
       }
+      setDraft(u, null);
       if (App.auth.user() !== u) return;
-      App.state.planDraft = null; App.state.planOpen = null;
-      ctx.toast(local.on ? 'התכנון נשמר.' : 'התכנון נשלח. הוא יופיע אצל המנהלת מיד.');
-      redraw();
+      ctx.toast(soon(T.sent));
+      App.shell.refresh();
     };
   }
 
@@ -275,63 +228,66 @@
       if (JSON.stringify(list) !== JSON.stringify(lecturers)) { lecturers = list; redraw(); }
     } catch (e) { /* the list of who has not sent is left out */ }
   }
+  const missing = () => { const have = new Set(thisYear().map(r => r.userId)); return (lecturers || []).filter(x => !have.has(x.h)).map(x => x.n).sort((a, b) => a.localeCompare(b, 'he')); };
+  // Wishes for one course in one season that were not rejected.
+  const open = (list, r) => list.filter(x => x.season === r.season && x.courseCode === r.courseCode && x.status !== 'rejected').length;
+  const group = (list, key) => { const m = new Map(); list.forEach(r => { const k = key(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); }); return [...m.values()]; };
+  const FILTER = { all: () => true, waiting: r => !r.status, approved: r => r.status === 'approved', rejected: r => r.status === 'rejected', multi: (r, list) => r.status !== 'rejected' && open(list, r) > 1 };
 
   function overview(el, ctx) {
     if (!lecturers) loadLecturers();
-    const list = plans.filter(r => r.year === P.planYear);
-    const people = new Map();
-    list.forEach(r => { if (!people.has(r.userId)) people.set(r.userId, { name: r.lecturer, at: r.updatedAt, rows: [] }); people.get(r.userId).rows.push(r); });
-    const byName = [...people.values()].sort((a, b) => a.name.localeCompare(b.name, 'he'));
-    const missing = (lecturers || []).filter(x => !people.has(x.h)).map(x => x.n).sort((a, b) => a.localeCompare(b, 'he'));
-    const courseCell = rows => rows.map(r => `<div>${esc(r.courseName)} <small class="muted">${esc(r.courseCode)}</small> ${chip(r)}</div>`).join('') || '<span class="muted">אין</span>';
-    const bySeason = s => {
-      const m = new Map();
-      list.filter(r => r.season === s.id).forEach(r => { if (!m.has(r.courseCode)) m.set(r.courseCode, { ...r, who: [] }); m.get(r.courseCode).who.push(r); });
-      return [...m.values()].sort((a, b) => a.courseCode.localeCompare(b.courseCode));
-    };
-    // One lecturer's wish for a course, with the admin's answer.
-    const wish = r => {
-      const btn = (to, label) => `<button type="button" ${to === 'approved' ? '' : 'class="ghost"'} data-to="${to}" data-id="${esc(r.id)}"
-        aria-label="${label}: ${esc(r.lecturer)}, ${esc(r.courseName)}">${label}</button>`;
-      return `<div class="wish"><span>${esc(r.lecturer)}</span>${chip(r)}<span class="acts">${
-        r.status ? btn('', 'ביטול ההחלטה') : btn('approved', 'אישור') + btn('rejected', 'דחייה')}</span></div>`;
-    };
-    const waiting = list.filter(r => !r.status).length;
-    el.innerHTML = he(`
-      <section class="band head"><div><h1>תכנון הוראה שנתי</h1>
-        <p class="muted">שנת הלימודים ${esc(P.planYearName)}. ${lecturers ? `שלחו ${lecturers.length - missing.length} מתוך ${lecturers.length} מרצים.` : ''}${list.length ? ` ממתינים להחלטה: ${waiting} מתוך ${list.length} קורסים.` : ''}</p></div>
-        <div class="tools"><button id="pl-out" class="ghost" ${list.length || App.exams.count() || App.store.events().length ? '' : 'disabled'}>דוח Excel</button></div></section>
-      <div class="planyear">${seasons.map(s => {
-        const rows = bySeason(s), open = r => r.who.filter(x => x.status !== 'rejected').length;
-        return `<div class="card"><h2>סמסטר ${esc(s.name)}</h2>
-          <div class="scroll"><table><thead><tr><th>קורס</th><th>נק"ז</th><th>מי רוצה ללמד</th></tr></thead><tbody>${rows.map(r => `
-            <tr><td>${esc(r.courseName)}<br><small class="muted">${esc(r.courseCode)}</small></td><td>${esc(C.fmtCredits(r.credits))}</td>
-              <td>${r.who.map(wish).join('')}${open(r) > 1 ? `<b class="multi">${open(r)} מרצים</b>` : ''}</td></tr>`).join('')
-            || '<tr><td colspan="3" class="muted">עוד לא נבחרו קורסים</td></tr>'}</tbody></table></div></div>`; }).join('')}</div>
-      <h2>לפי מרצה</h2>
-      <div class="scroll"><table><thead><tr><th>מרצה</th>${seasons.map(s => `<th>${esc(s.name)}</th>`).join('')}<th>סה"כ נק"ז</th><th>נשלח</th></tr></thead>
-        <tbody>${byName.map(p => `<tr><td>${esc(p.name)}</td>${seasons.map(s => `<td>${courseCell(p.rows.filter(r => r.season === s.id))}</td>`).join('')}
-          <td>${sum(p.rows)}</td><td>${esc(when(p.at))}</td></tr>`).join('') || `<tr><td colspan="${seasons.length + 3}" class="muted">עוד לא נשלחו תכנונים</td></tr>`}</tbody></table></div>
-      ${missing.length ? `<details class="card missing" ${App.state.planMissing ? 'open' : ''}><summary>עוד לא שלחו (${missing.length})</summary><p>${missing.map(esc).join(' · ')}</p></details>` : ''}`);
-    const d = el.querySelector('.missing');
-    if (d) d.ontoggle = () => { App.state.planMissing = d.open; };
-    el.querySelectorAll('[data-to]').forEach(b => b.onclick = async () => {
+    const st = ctx.state.pl = Object.assign({ group: 'course', status: 'all', q: '' }, ctx.state.pl);
+    const list = thisYear(), late = missing(), sent = new Set(list.map(r => r.userId)).size, words = ui.plain(st.q).split(' ').filter(Boolean);
+    const hit = list.filter(r => words.every(w => ui.plain(`${r.lecturer} ${r.courseName} ${r.courseCode}`).includes(w)));
+    const rows = hit.filter(r => FILTER[st.status](r, list)), n = k => list.filter(r => FILTER[k](r, list)).length;
+    const btn = (r, to, label) => `<button type="button" class="compact${to === 'approved' ? '' : ' ghost'}" data-to="${to}" data-id="${esc(r.id)}" aria-label="${label}: ${esc(r.lecturer)}, ${esc(r.courseName)}">${label}</button>`;
+    const acts = r => `${chip(r)}<span class="tools">${r.status ? btn(r, '', T.undo) : btn(r, 'approved', T.approve) + btn(r, 'rejected', T.reject)}</span>`;
+    const multi = r => (open(list, r) > 1 ? ` <span class="chip pending">${T.multi(open(list, r))}</span>` : '');
+    const by = (a, b) => a.courseCode.localeCompare(b.courseCode) || a.lecturer.localeCompare(b.lecturer, 'he');
+    const course = r => `<b>${esc(r.courseName)}</b><small>${ltr(r.courseCode)} · ${esc(C.fmtCredits(r.credits))} ${K.credits}</small>`;
+    const byCourse = () => `<div class="seasons">${seasons.map(s => {
+      const wanted = new Set(list.filter(r => r.season === s.id).map(r => r.courseCode));
+      const none = App.catalog.courses().filter(c => s.semesters.includes(App.catalog.semesterOf(c.code)) && !App.catalog.technionWide(c.code) && !wanted.has(c.code));
+      return `<section class="panel"><h2>${esc(T.season(s.name))}</h2>${group(rows.filter(r => r.season === s.id).sort(by), r => r.courseCode).map(g => `
+        <div class="dayrow" style="grid-template-columns:minmax(0,1fr)"><div><div>${course(g[0])}${multi(g[0])}</div>${g.map(r => `<div class="wish"><span>${esc(r.lecturer)}</span>${acts(r)}</div>`).join('')}</div></div>`).join('') || `<p class="muted">${list.some(r => r.season === s.id) ? T.noMatch : T.nothing}</p>`}
+        ${none.length ? `<details style="margin-top:16px" data-open="un-${s.id}"${st['un-' + s.id] ? ' open' : ''}><summary class="muted">${T.uncovered(none.length)}</summary><p class="names">${none.map(c => `<span>${esc(c.name)}</span>`).join('')}</p></details>` : ''}</section>`; }).join('')}</div>`;
+    const byLecturer = () => ui.table({ caption: T.byLect, rows: group(rows.slice().sort((a, b) => a.lecturer.localeCompare(b.lecturer, 'he') || by(a, b)), r => r.userId), none: ui.empty(list.length ? T.noMatch : T.nothing), cols: [
+      { t: K.lecturer, c: g => `<b>${esc(g[0].lecturer)}</b>` }, ...seasons.map(s => ({ t: s.name, c: g => `<div>${g.filter(r => r.season === s.id).map(r => `<div class="wish"><span>${course(r)}${multi(r)}</span>${acts(r)}</div>`).join('') || `<span class="muted">${K.none}</span>`}</div>` })),
+      { t: T.sum, cls: 'num', c: g => sum(list.filter(r => r.userId === g[0].userId)) }, { t: T.sentCol, cls: 'num', c: g => esc(when(g[0].updatedAt)) }] });
+    el.innerHTML = `${ui.page({ title: T.title, sub: esc(T.year(P.planYearName)), actions: `<button type="button" id="pl-out" class="ghost"${reportReady() ? '' : ' disabled'}>${icon('download')}${T.excel}</button>` })}
+      <div class="figures">${[['sent', lecturers ? T.of(lecturers.length - late.length, lecturers.length) : sent], ['waiting', n('waiting')], ['approved', n('approved')], ['rejected', n('rejected')], ['credits', sum(list.filter(FILTER.approved))]].map(([k, v]) => `<div><b>${v}</b><span>${T.fig[k]}</span></div>`).join('')}</div>
+      <div class="bar">${ui.seg('group', [['course', T.byCourse], ['lecturer', T.byLect]], st.group, T.group)}${ui.seg('pst', Object.entries(T.filter), st.status, K.status)}
+        <div class="searchbox">${icon('search')}<input id="pl-q" type="search" aria-label="${K.search}" placeholder="${T.ph}" value="${esc(st.q)}"></div></div>
+      ${late.length ? `<details class="panel" style="margin-bottom:16px" data-open="late"${st.late ? ' open' : ''}><summary><b>${T.missing(late.length)}</b></summary><p class="names">${late.map(x => `<span>${esc(x)}</span>`).join('')}</p></details>` : ''}
+      ${st.group === 'lecturer' ? byLecturer() : byCourse()}`;
+    el.querySelectorAll('[data-open]').forEach(d => { d.ontoggle = () => { st[d.dataset.open] = d.open; }; });
+    el.querySelectorAll('[data-group]').forEach(b => { b.onclick = () => { st.group = b.dataset.group; App.shell.refresh(); }; });
+    el.querySelectorAll('[data-pst]').forEach(b => { b.onclick = () => { st.status = b.dataset.pst; App.shell.refresh(); }; });
+    el.querySelector('#pl-q').oninput = e => { st.q = e.target.value; App.shell.refresh(); };
+    el.querySelectorAll('[data-to]').forEach(b => { b.onclick = async () => {
       const { id, to } = b.dataset;
       el.querySelectorAll('[data-to]').forEach(x => { x.disabled = true; });
-      try {
-        await decide(id, to);
-        const what = { approved: 'הקורס אושר.', rejected: 'הקורס נדחה.', '': 'ההחלטה בוטלה.' }[to];
-        ctx.toast(local.on ? what : `${what} המרצה יראה את זה מיד.`);
-      } catch (x) { ctx.toast('לא נשמר: ' + x.message); }
-      redraw();
-    });
-    el.querySelector('#pl-out').onclick = () => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([report(list, missing)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-      a.download = `תכנון הוראה שנתי ${P.planYear}.xlsx`; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    };
+      try { await decide(id, to); ctx.toast(soon(T.done[to])); } catch (x) { ctx.toast(K.notSaved(x.message)); }
+      App.shell.update(); redraw();
+    }; });
+    el.querySelector('#pl-out').onclick = downloadReport;
   }
+
+  // ---- for the overview and the reports page ----
+  const reportReady = () => state === 'ok' && !!(thisYear().length || App.exams.count() || App.store.events().length);
+  const downloadReport = () => ui.download(T.file(P.planYear), report(thisYear(), missing()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  App.plan = {
+    reportReady, downloadReport,
+    // null until the plan was loaded
+    summary() {
+      if (state !== 'ok') return null;
+      if (!lecturers) loadLecturers();
+      const list = thisYear(), late = missing(), people = group(list, r => r.userId);
+      return { waiting: list.filter(r => !r.status).length, multi: group(list.filter(r => FILTER.multi(r, list)), r => r.season + r.courseCode).length,
+        lecturers: lecturers ? lecturers.length : people.length, submitted: lecturers ? lecturers.length - late.length : people.length, missing: late, sent: people.map(g => ({ name: g[0].lecturer, at: g[0].updatedAt })) };
+    },
+    mine: u => (state === 'ok' ? { draft: !!draftOf(u), rows: plans.filter(r => mine(r, u)) } : null)
+  };
 
   // The weekly schedule for the report: one row per session, its back-to-back hours joined as on the schedule page.
   function sessions() {
@@ -390,8 +346,7 @@
   }
 
   // --------------------------------------------------------------- start ----
-  // At sign-out only: at sign-in the form may already be on the screen, using these.
-  App.bus.on('auth', u => { if (!u) { App.state.planDraft = null; App.state.planOpen = null; } });
+  App.bus.on('auth', u => { if (!u) sessionStorage.removeItem(DRAFT); });
   const start = App.sync.start;
   App.sync.start = async () => {
     await start();                                 // decides local or online
