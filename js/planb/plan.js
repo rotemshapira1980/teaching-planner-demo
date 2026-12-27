@@ -300,7 +300,7 @@
     el.innerHTML = he(`
       <section class="band head"><div><h1>תכנון הוראה שנתי</h1>
         <p class="muted">שנת הלימודים ${esc(P.planYearName)}. ${lecturers ? `שלחו ${lecturers.length - missing.length} מתוך ${lecturers.length} מרצים.` : ''}${list.length ? ` ממתינים להחלטה: ${waiting} מתוך ${list.length} קורסים.` : ''}</p></div>
-        <div class="tools"><button id="pl-out" class="ghost" ${list.length ? '' : 'disabled'}>דוח Excel</button></div></section>
+        <div class="tools"><button id="pl-out" class="ghost" ${list.length || App.exams.count() ? '' : 'disabled'}>דוח Excel</button></div></section>
       <div class="planyear">${seasons.map(s => {
         const rows = bySeason(s), open = r => r.who.filter(x => x.status !== 'rejected').length;
         return `<div class="card"><h2>סמסטר ${esc(s.name)}</h2>
@@ -333,7 +333,7 @@
     };
   }
 
-  // The Excel report: every choice, a summary by lecturer (also who has not sent), and by course.
+  // The Excel report: every choice, a summary by lecturer (also who has not sent), by course, and the exams.
   // The credit totals are formulas on the first sheet, so they follow changes made in Excel.
   function report(list, missing) {
     const DETAIL = 'פירוט';
@@ -361,7 +361,9 @@
         rows: [...summary, ...missing.map(name => [name, null, null, null, null, null, 'עוד לא נשלח', null])] },
       { name: 'לפי קורס', cols: [{ title: 'סמסטר', width: 11 }, { title: 'מספר קורס', width: 14 }, { title: 'שם קורס', width: 44 }, { title: 'נק"ז', width: 9 }, { title: 'מספר מרצים', width: 14 }, { title: 'מי רוצה ללמד', width: 50 }, { title: 'אושר ל', width: 34 }],
         rows: [...courses.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, r]) => [nameOf(r), r.courseCode, r.courseName, r.credits, r.who.length, r.who.map(x => x.lecturer).join(', '),
-          r.who.filter(x => x.status === 'approved').map(x => x.lecturer).join(', ')]) }
+          r.who.filter(x => x.status === 'approved').map(x => x.lecturer).join(', ')]) },
+      { name: 'מבחנים', cols: [{ title: 'סמסטר', width: 11 }, { title: 'שם קורס', width: 44 }, { title: 'מספר קורס', width: 14 }, { title: 'יום', width: 11 }, { title: 'תאריך', width: 14 }],
+        rows: seasons.flatMap(s => App.exams.list(s.id).map(r => [s.name, r.name, r.code, r.day, r.date ? { ymd: r.date } : 'טרם נקבע'])) }
     ]);
   }
 

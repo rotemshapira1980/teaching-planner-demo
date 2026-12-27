@@ -1,6 +1,7 @@
 // Makes a small Excel file (.xlsx) in the browser, with no outside library.
 //   App.xlsx.build([{ name, cols: [{ title, width }], rows: [[cell, …], …] }]) → Uint8Array
-// A cell is text, a number, null, a Date, or { f: formula, v: its value now }.
+// A cell is text, a number, null, a Date, { f: formula, v: its value now },
+// or { ymd: 'YYYY-MM-DD' } for a date without a time.
 // Text stays text (course numbers keep their leading zeros). Sheets read right to
 // left, with a coloured header row that stays in view and filter buttons.
 App.xlsx = (() => {
@@ -13,20 +14,22 @@ App.xlsx = (() => {
   const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
-  // Styles: 0 plain, 1 header, 2 date and time, 3 digits kept as text (course numbers).
-  const styles = `${HEAD}<styleSheet xmlns="${NS}"><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/></numFmts>
+  // Styles: 0 plain, 1 header, 2 date and time, 3 digits kept as text (course numbers), 4 date.
+  const styles = `${HEAD}<styleSheet xmlns="${NS}"><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/></numFmts>
 <fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Arial"/></font></fonts>
 <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF143A66"/></patternFill></fill></fills>
 <borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>
-<cellXfs count="4"><xf applyAlignment="1"><alignment horizontal="right" readingOrder="2" vertical="top" wrapText="1"/></xf>
+<cellXfs count="5"><xf applyAlignment="1"><alignment horizontal="right" readingOrder="2" vertical="top" wrapText="1"/></xf>
 <xf fontId="1" fillId="2" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" readingOrder="2" vertical="center" wrapText="1"/></xf>
 <xf numFmtId="164" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf>
-<xf applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf></cellXfs></styleSheet>`;
+<xf applyAlignment="1"><alignment horizontal="center" vertical="top"/></xf>
+<xf numFmtId="165" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="top"/></xf></cellXfs></styleSheet>`;
 
   function cell(v, ref, s) {
     if (v === null || v === undefined || v === '') return '';
     if (v instanceof Date) return `<c r="${ref}" s="2"><v>${(v.getTime() - v.getTimezoneOffset() * 60000) / 86400000 + 25569}</v></c>`;
     if (typeof v === 'number') return `<c r="${ref}" s="${s}"><v>${v}</v></c>`;
+    if (v.ymd) return `<c r="${ref}" s="4"><v>${Date.parse(v.ymd) / 86400000 + 25569}</v></c>`;
     if (typeof v === 'object') return `<c r="${ref}" s="${s}"><f>${x(v.f)}</f><v>${v.v}</v></c>`;
     return `<c r="${ref}" s="${!s && /^\d+$/.test(v) ? 3 : s}" t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`;
   }
