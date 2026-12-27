@@ -149,14 +149,20 @@
     const u = ctx.user, saved = plans.filter(r => mine(r, u)), draft = draftOf(u), dirty = !!draft;
     const chosen = (draft || saved).map(r => ({ season: r.season, courseCode: r.courseCode, courseName: r.courseName, credits: r.credits }));
     const typed = ctx.state.planOther = ctx.state.planOther || {};     // season → a course typed by hand, not added yet
+    const blanks = ctx.state.planRows = ctx.state.planRows || {};      // season → empty course rows opened with the button
+    const inSeason = s => chosen.filter(c => c.season === s).length;
+    const rowsOf = s => Math.max(blanks[s] || 0, inSeason(s) ? 0 : 1);
+    const rowId = (s, i) => `pl-${s}${i ? '-' + (i + 1) : ''}`;        // pl-winter, pl-winter-2, …
     const courses = App.catalog.courses();
     el.innerHTML = `${ui.page({ title: T.title, sub: `${esc(T.year(P.planYearName))}. ${T.sub}` })}
       <div class="seasons">${seasons.map(s => {
         const list = chosen.filter(c => c.season === s.id), o = typed[s.id], id = 'pl-' + s.id;
         return `<section class="panel" data-season="${s.id}"><div class="phead"><h2>${esc(T.season(s.name))}</h2><span class="muted small">${list.length ? T.total(list.length, sum(list)) : ''}</span></div>
-          ${list.length ? `<ul class="picked">${list.map(c => { const r = saved.find(x => same(x, c)); return `<li><div><b>${esc(c.courseName)}</b><small class="muted">${ltr(c.courseCode)} · ${esc(C.fmtCredits(c.credits))} ${K.credits}</small></div>
-            ${r ? chip(r) : `<span class="chip">${T.fresh}</span>`}<button type="button" class="iconbtn" data-del="${esc(c.courseCode)}" aria-label="${T.remove}: ${esc(c.courseName)}" title="${T.remove}">${icon('trash')}</button></li>`; }).join('')}</ul>` : `<p class="muted" style="margin-bottom:16px">${T.none}</p>`}
-          <div class="field"><label for="${id}">${T.add}</label><div data-pick></div><p class="ferr" id="${id}-err" hidden></p></div>
+          ${list.length ? `<ul class="picked">${list.map((c, n) => { const r = saved.find(x => same(x, c)); return `<li><div><small class="muted">${T.nth(n + 1)}</small><b>${esc(c.courseName)}</b><small class="muted">${ltr(c.courseCode)} · ${esc(C.fmtCredits(c.credits))} ${K.credits}</small></div>
+            ${r ? chip(r) : `<span class="chip">${T.fresh}</span>`}<button type="button" class="iconbtn" data-del="${esc(c.courseCode)}" aria-label="${T.remove}: ${esc(c.courseName)}" title="${T.remove}">${icon('trash')}</button></li>`; }).join('')}</ul>` : ''}
+          ${Array.from({ length: rowsOf(s.id) }, (_, i) => { const row = rowId(s.id, i), n = T.nth(list.length + i + 1); return `<div class="field blank"><label for="${row}">${n}</label><div class="blankrow"><div data-pick="${row}"></div>
+            ${list.length + rowsOf(s.id) > 1 ? `<button type="button" class="iconbtn" data-less aria-label="${T.less}: ${n}" title="${T.less}">${icon('close')}</button>` : ''}</div><p class="ferr" id="${row}-err" hidden></p></div>`; }).join('')}
+          <button type="button" class="ghost addrow" id="${id}-more"${chosen.length + rowsOf(s.id) >= MAX ? ' disabled' : ''}>${icon('plus')}${T.add}</button>
           ${o ? `<form class="fields" style="margin-top:16px" autocomplete="off" novalidate><h3>${T.other}</h3><div class="two">${ui.field(id + '-code', K.courseNo, `<input id="${id}-code" data-f="code" inputmode="numeric" maxlength="8" dir="ltr" placeholder="00340010" value="${esc(o.code)}">`)}
             ${ui.field(id + '-credits', K.credits, `<input id="${id}-credits" data-f="credits" inputmode="decimal" maxlength="5" placeholder="3.5" value="${esc(o.credits)}">`)}</div>
             ${ui.field(id + '-name', K.courseName, `<input id="${id}-name" data-f="name" maxlength="120" value="${esc(o.name)}">`)}
@@ -164,19 +170,28 @@
       <div class="sendbar"><p role="status">${dirty ? `<b>${T.dirty}</b>` : saved.length ? esc(T.sentAt(when(saved[0].updatedAt))) : T.never}${chosen.length ? `<br><span class="muted small">${T.year2(chosen.length, sum(chosen))}</span>` : ''}</p>
         ${dirty ? `<button type="button" class="ghost" id="pl-discard">${T.discard}</button>` : ''}<button type="button" id="pl-send"${dirty ? '' : ' disabled'}>${saved.length ? T.update : T.send}</button></div>`;
 
-    const change = (list, season) => { setDraft(u, text(list) === text(saved) ? null : list); App.shell.refresh(); const i = document.getElementById('pl-' + season); if (i) i.focus(); };
-    const add = (season, c) => {
-      if (chosen.some(x => x.season === season && x.courseCode === c.courseCode)) return ui.fieldError(el, 'pl-' + season, T.twice);
-      if (chosen.length >= MAX) return ui.fieldError(el, 'pl-' + season, T.max(MAX));
+    const change = (list, season) => { setDraft(u, text(list) === text(saved) ? null : list); App.shell.refresh(); const i = document.getElementById(`pl-${season}-more`); if (i) i.focus(); };
+    const add = (season, c, row = rowId(season, 0)) => {
+      if (chosen.some(x => x.season === season && x.courseCode === c.courseCode)) return ui.fieldError(el, row, T.twice);
+      if (chosen.length >= MAX) return ui.fieldError(el, row, T.max(MAX));
       typed[season] = null;
+      blanks[season] = rowsOf(season) - 1;
       change([...chosen, { season, ...c }], season);
     };
     el.querySelectorAll('[data-season]').forEach(box => {
       const season = box.dataset.season, id = 'pl-' + season, f = box.querySelector('form'), v = n => f.querySelector(`[data-f="${n}"]`).value.trim();
-      const pick = ui.picker(box.querySelector('[data-pick]'), { id, courses, other: true, onPick: c => {
+      box.querySelectorAll('[data-pick]').forEach(host => ui.picker(host, { id: host.dataset.pick, courses, other: true, onPick: c => {
+        if (!c) return;
         if (c === 'other') { typed[season] = { code: '', name: '', credits: '' }; App.shell.refresh(); document.getElementById(id + '-code').focus(); return; }
-        add(season, { courseCode: c.code, courseName: c.name, credits: c.credits ?? null });
-      } });
+        add(season, { courseCode: c.code, courseName: c.name, credits: c.credits ?? null }, host.dataset.pick);
+      } }));
+      box.querySelector(`#${id}-more`).onclick = () => {
+        const n = rowsOf(season);
+        blanks[season] = n + 1;
+        App.shell.refresh();
+        document.getElementById(rowId(season, n)).focus();
+      };
+      box.querySelectorAll('[data-less]').forEach(b => { b.onclick = () => { blanks[season] = rowsOf(season) - 1; App.shell.refresh(); document.getElementById(id + '-more').focus(); }; });
       box.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
         const c = chosen.find(x => x.season === season && x.courseCode === b.dataset.del), was = saved.find(r => same(r, c));
         if (was && was.status === 'approved' && !await ui.confirm({ title: T.apprQ, text: T.apprText(c.courseName), ok: T.remove, danger: true })) return;
@@ -184,7 +199,7 @@
       }; });
       if (!f) return;
       f.oninput = () => { typed[season] = { code: v('code'), name: f.querySelector('[data-f=name]').value, credits: v('credits') }; };
-      f.querySelector('[data-cancel]').onclick = () => { typed[season] = null; App.shell.refresh(); document.getElementById(id).focus(); };
+      f.querySelector('[data-cancel]').onclick = () => { typed[season] = null; App.shell.refresh(); document.getElementById(id + '-more').focus(); };
       f.onsubmit = e => {
         e.preventDefault();
         const code = v('code'), name = v('name'), credits = C.normCredits(v('credits')), known = /^\d{3,8}$/.test(code) && App.catalog.find(code);
@@ -198,7 +213,7 @@
       };
     });
     const undo = el.querySelector('#pl-discard');
-    if (undo) undo.onclick = () => { setDraft(u, null); App.shell.refresh(); };
+    if (undo) undo.onclick = () => { setDraft(u, null); ctx.state.planRows = null; App.shell.refresh(); };
     el.querySelector('#pl-send').onclick = async e => {
       const btn = e.currentTarget;
       if (!chosen.length && !await ui.confirm({ title: T.emptyQ, text: T.emptyText, ok: T.emptyGo, danger: true })) return;
