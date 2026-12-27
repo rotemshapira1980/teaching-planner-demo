@@ -79,6 +79,25 @@ App.auth = (() => {
     set({ id: h, name: row.n || key, email: '', roles: roles.length ? roles : ['student'], lecturer: row.l || '', method: 'key' });
   }
 
+  // ---- the admin signs in as a lecturer, and goes back without typing the password again ----
+  // The same sign-in as with the lecturer's own key, so what is sent is saved under that name.
+  let adminUser = null;             // the admin while signed in as a lecturer (memory only)
+  async function loginAs(name) {
+    if (!user || !user.roles.includes('manager')) return false;
+    const me = user;
+    await loginKey(name);
+    if (user === me) return false;  // no such key; status().error says why
+    adminUser = me;
+    App.bus.emit('auth', user);     // drawn again, now that backToAdmin() is possible
+    return true;
+  }
+  function backToAdmin() {
+    if (!adminUser) return;
+    const me = adminUser;
+    adminUser = null; lecturerKey = '';
+    set(me);
+  }
+
   // ---- 'keys' mode: admin username and password ----
   async function adminSecret(name, password) {
     const enc = new TextEncoder();
@@ -184,9 +203,10 @@ App.auth = (() => {
     status: () => status,
     mode, normKey, keyHash,
     proof,                                      // (action, payload as base64) → sign-in proof for the job
-    loginKey, loginAdmin,
+    loginKey, loginAdmin, users,
+    loginAs, backToAdmin, isAdminAsLecturer: () => !!adminUser,
     loginMicrosoft, loginLocalAdmin, isLocalAdminHost, handleRedirect, adminEmail,
     finish,                                     // (name, [emails], method): used by the tests
-    logout() { idToken = ''; lecturerKey = ''; adminKey = null; setStatus({ error: '' }); set(null); }
+    logout() { idToken = ''; lecturerKey = ''; adminKey = null; adminUser = null; setStatus({ error: '' }); set(null); }
   };
 })();

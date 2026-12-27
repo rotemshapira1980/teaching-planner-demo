@@ -73,6 +73,46 @@
   });
   App.bus.on('auth-status', () => { if (!App.auth.user()) App.router.render(); });
 
+  // ------------------------------------------- the admin signs in as a lecturer ----
+  const switchTo = async change => {
+    App.state.draft = App.state.prefill = App.state.planDraft = App.state.planOpen = null;     // nothing half-typed moves to the other person
+    const ok = await change();
+    if (ok !== false) App.router.go('schedule');
+    return ok;
+  };
+  async function pickLecturer() {
+    const names = ((await App.auth.users()).users || []).filter(u => u.by === 'k' && ['lecturer', 'מרצה'].includes(String(u.r || '').trim().toLowerCase()))
+      .map(u => u.n).sort((a, b) => a.localeCompare(b, 'he'));
+    if (!names.length) { App.shell.toast('אין מרצים ברשימת המשתמשים'); return; }
+    document.getElementById('asDlg')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `
+      <dialog id="asDlg" class="card" aria-labelledby="as-h" dir="rtl"><form>
+        <h2 id="as-h">כניסה כמרצה</h2>
+        <p class="muted">המערכת תיפתח כמו שהמרצה רואה אותה. בקשות ותכנון שנתי שיישלחו יישמרו בשם המרצה.</p>
+        <label for="as-who">מרצה</label>
+        <select id="as-who">${names.map(n => `<option>${esc(n)}</option>`).join('')}</select>
+        <p class="err" role="alert"></p>
+        <div class="acts"><button type="button" class="ghost">ביטול</button><button type="submit">כניסה</button></div>
+      </form></dialog>`);
+    const dlg = document.getElementById('asDlg');
+    dlg.querySelector('.ghost').onclick = () => dlg.close();
+    dlg.onclose = () => dlg.remove();
+    dlg.querySelector('form').onsubmit = async e => {
+      e.preventDefault();
+      if (await switchTo(() => App.auth.loginAs(dlg.querySelector('select').value))) dlg.close();
+      else dlg.querySelector('.err').textContent = 'למרצה הזה יש מפתח אחר מהשם המלא. אפשר להתנתק ולהיכנס עם המפתח.';
+    };
+    dlg.showModal();
+  }
+  App.bus.on('shell', user => {
+    const out = document.getElementById('logout');
+    if (!out || !user) return;
+    const as = App.auth.isAdminAsLecturer();
+    if (!as && !(App.auth.mode() === 'keys' && user.roles.includes('manager'))) return;
+    out.insertAdjacentHTML('beforebegin', `<button id="asLec" class="${as ? '' : 'ghost'}">${as ? 'חזרה לניהול' : 'כניסה כמרצה'}</button>`);
+    document.getElementById('asLec').onclick = as ? () => switchTo(() => App.auth.backToAdmin()) : pickLecturer;
+  });
+
   // ------------------------------------------------------- request access ----
   App.features.register({
     id: 'access', title: 'בקשת גישה', route: 'access', roles: ['pending'], nav: true, order: 1,

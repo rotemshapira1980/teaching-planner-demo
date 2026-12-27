@@ -23,6 +23,7 @@ App.shell = (() => {
       : '';
     const out = document.getElementById('logout');
     if (out) out.onclick = () => App.auth.logout();
+    App.bus.emit('shell', user);                    // the top bar was drawn (planb/web/features.js adds to it)
     const main = document.getElementById('main');
     main.innerHTML = '';
     if (f) f.render(main, App.ctx());
