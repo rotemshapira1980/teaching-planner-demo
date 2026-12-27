@@ -300,7 +300,7 @@
     el.innerHTML = he(`
       <section class="band head"><div><h1>תכנון הוראה שנתי</h1>
         <p class="muted">שנת הלימודים ${esc(P.planYearName)}. ${lecturers ? `שלחו ${lecturers.length - missing.length} מתוך ${lecturers.length} מרצים.` : ''}${list.length ? ` ממתינים להחלטה: ${waiting} מתוך ${list.length} קורסים.` : ''}</p></div>
-        <div class="tools"><button id="pl-out" class="ghost" ${list.length || App.exams.count() ? '' : 'disabled'}>דוח Excel</button></div></section>
+        <div class="tools"><button id="pl-out" class="ghost" ${list.length || App.exams.count() || App.store.events().length ? '' : 'disabled'}>דוח Excel</button></div></section>
       <div class="planyear">${seasons.map(s => {
         const rows = bySeason(s), open = r => r.who.filter(x => x.status !== 'rejected').length;
         return `<div class="card"><h2>סמסטר ${esc(s.name)}</h2>
@@ -333,7 +333,27 @@
     };
   }
 
-  // The Excel report: every choice, a summary by lecturer (also who has not sent), by course, and the exams.
+  // The weekly schedule for the report: one row per session, its back-to-back hours joined as on the schedule page.
+  function sessions() {
+    const W = App.week, slot = e => (W.slotOf(e.start) || { i: -9 }).i;
+    const room = id => (App.config.resources.find(r => r.id === id) || { name: id }).name;
+    const semOrder = e => [...W.allSemesters(), W.NONE].indexOf(W.semOf(e));
+    const semester = e => {
+      const s = W.semOf(e) === W.ELECTIVE && seasons.find(x => x.id === C.offered(e.courseCode));
+      return W.semName(W.semOf(e)) + (s ? ` (${s.name})` : '');
+    };
+    const key = (e, c) => [W.semOf(e), e.day, c.code, c.type, c.lecturer, e.resourceId, e.group || e.id].join('|');
+    const open = new Map(), out = [];
+    App.store.events().slice().sort((a, b) => semOrder(a) - semOrder(b) || a.day - b.day || a.start.localeCompare(b.start)).forEach(e => {
+      const c = C.info(e), k = key(e, c), r = open.get(k);
+      if (r && r.last + 1 === slot(e)) { r.row[3] = e.end; r.last = slot(e); return; }
+      const row = [semester(e), W.dayName(e.day), e.start, e.end, c.name, c.code, c.type, c.lecturer, room(e.resourceId), c.credits];
+      out.push(row); open.set(k, { row, last: slot(e) });
+    });
+    return out;
+  }
+
+  // The Excel report: every choice, a summary by lecturer (also who has not sent), by course, the exams, and the weekly schedule.
   // The credit totals are formulas on the first sheet, so they follow changes made in Excel.
   function report(list, missing) {
     const DETAIL = 'פירוט';
@@ -363,7 +383,9 @@
         rows: [...courses.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([, r]) => [nameOf(r), r.courseCode, r.courseName, r.credits, r.who.length, r.who.map(x => x.lecturer).join(', '),
           r.who.filter(x => x.status === 'approved').map(x => x.lecturer).join(', ')]) },
       { name: 'מבחנים', cols: [{ title: 'סמסטר', width: 11 }, { title: 'שם קורס', width: 44 }, { title: 'מספר קורס', width: 14 }, { title: 'יום', width: 11 }, { title: 'תאריך', width: 14 }],
-        rows: seasons.flatMap(s => App.exams.list(s.id).map(r => [s.name, r.name, r.code, r.day, r.date ? { ymd: r.date } : 'טרם נקבע'])) }
+        rows: seasons.flatMap(s => App.exams.list(s.id).map(r => [s.name, r.name, r.code, r.day, r.date ? { ymd: r.date } : 'טרם נקבע'])) },
+      { name: 'מערכת שעות', cols: [{ title: 'סמסטר', width: 20 }, { title: 'יום', width: 10 }, { title: 'משעה', width: 9 }, { title: 'עד שעה', width: 10 }, { title: 'שם קורס', width: 40 }, { title: 'מספר קורס', width: 14 }, { title: 'סוג', width: 10 }, { title: 'מרצה', width: 24 }, { title: 'חדר', width: 14 }, { title: 'נק"ז', width: 9 }],
+        rows: sessions() }
     ]);
   }
 
