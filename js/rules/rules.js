@@ -43,7 +43,7 @@
 
   R.register({
     id: 'blocked', label: 'שעות חסומות',
-    description: 'אין שיבוצים ביום רביעי 12:30–14:30, ואין הרצאות ותרגולים ביום שני 14:30–15:30.',
+    description: 'אין שיבוצים ביום רביעי 12:30–14:30, אין הרצאות ותרגולים ביום שני 14:30–15:30, ואין הוראת סגל (הרצאות ופרויקטים) ביום חמישי 13:30–14:30.',
     check: q => {
       const b = W.blockedAt(q.day, q.start, q.type);
       return b ? { ok: false, message: `${b.label}: ${W.dayName(q.day)} ${b.from}–${b.to}` } : { ok: true };

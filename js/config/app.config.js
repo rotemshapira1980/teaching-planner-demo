@@ -44,7 +44,9 @@ App.config = {
   // `types`: the session types it applies to; leave it out for all types.
   blockedTimes: [
     { day: 3, from: '12:30', to: '14:30', label: 'צהרי יום ד׳' },
-    { day: 1, from: '14:30', to: '15:30', types: ['הרצאה', 'תרגול'], label: 'ללא הרצאות ותרגולים' }
+    { day: 1, from: '14:30', to: '15:30', types: ['הרצאה', 'תרגול'], label: 'ללא הרצאות ותרגולים' },
+    // Faculty teaching: lectures and project guidance. Tutorials and labs are allowed.
+    { day: 4, from: '13:30', to: '14:30', types: ['הרצאה', 'פרויקט'], label: 'ללא הוראת סגל' }
   ],
 
   // Who may add, edit, delete and drag bookings on the schedule.
