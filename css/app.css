@@ -267,7 +267,9 @@ button.link{background:none;border:0;padding:0;min-height:0;color:var(--sky);fon
 .cell.nogo{background:repeating-linear-gradient(135deg,rgba(255,77,109,.10) 0 8px,rgba(255,77,109,.20) 8px 16px)}
 .nogo-l{display:block;padding:6px;color:#ff4d6d;font-weight:700;font-size:13px;line-height:1.25;text-align:center;direction:rtl}
 .blk.banned{box-shadow:inset 0 0 0 3px #ff1f4b}
-.blk.banned b::before{content:"שעה אסורה · ";color:#b0103e}
+.blk.booked.banned{background:#c4122f;color:#fff}
+.blk.banned b::before{content:"התנגשות";display:block}
+.blk.booked.banned b::after{color:#fff}
 
 /* Courses from the imported file that were not placed */
 .unplaced h2{margin:0 0 4px;font-size:17px}
