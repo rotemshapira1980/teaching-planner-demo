@@ -1,0 +1,93 @@
+[
+{
+"id": "pl-08694efd6a34-2027-28-winter-00340053",
+"year": "2027-28",
+"season": "חורף",
+"lecturer": "ד\"ר נועה תפוז",
+"courseCode": "00340053",
+"courseName": "מכניקת מוצקים 2 מורחב",
+"credits": "5",
+"userId": "08694efd6a3417b2360025c0a706d7e377c477cc332b2d8f6b7854530870412f",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "approved",
+"decidedAt": "2026-12-23T08:00:00+00:00"
+},
+{
+"id": "pl-08694efd6a34-2027-28-spring-00340028",
+"year": "2027-28",
+"season": "אביב",
+"lecturer": "ד\"ר נועה תפוז",
+"courseCode": "00340028",
+"courseName": "מכניקת מוצקים 1",
+"credits": "4",
+"userId": "08694efd6a3417b2360025c0a706d7e377c477cc332b2d8f6b7854530870412f",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "",
+"decidedAt": ""
+},
+{
+"id": "pl-b5f2d4e4d1fe-2027-28-winter-00340035",
+"year": "2027-28",
+"season": "חורף",
+"lecturer": "פרופ' אורי ענן",
+"courseCode": "00340035",
+"courseName": "תרמודינמיקה 1",
+"credits": "4",
+"userId": "b5f2d4e4d1fe880a5a3b8cfbebfd9e0b4e4b0aaf1236260b679e677bb87fb299",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "",
+"decidedAt": ""
+},
+{
+"id": "pl-b5f2d4e4d1fe-2027-28-spring-00340055",
+"year": "2027-28",
+"season": "אביב",
+"lecturer": "פרופ' אורי ענן",
+"courseCode": "00340055",
+"courseName": "תורת הזרימה 1 מורחב",
+"credits": "5",
+"userId": "b5f2d4e4d1fe880a5a3b8cfbebfd9e0b4e4b0aaf1236260b679e677bb87fb299",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "",
+"decidedAt": ""
+},
+{
+"id": "pl-f2660c5a183c-2027-28-spring-00340010",
+"year": "2027-28",
+"season": "אביב",
+"lecturer": "פרופ' מאיה כוכב",
+"courseCode": "00340010",
+"courseName": "דינמיקה",
+"credits": "5",
+"userId": "f2660c5a183c88bb70ebac812c99c9258bf7f83a03f287ab674fef7e6574ce1e",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "",
+"decidedAt": ""
+},
+{
+"id": "pl-f956f4973815-2027-28-winter-00340040",
+"year": "2027-28",
+"season": "חורף",
+"lecturer": "ד\"ר גיל מצפן",
+"courseCode": "00340040",
+"courseName": "מבוא לבקרה",
+"credits": "3",
+"userId": "f956f4973815fbbb7c150fc8469fd3e1e59e9df0022ac6491679db152372f73c",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "",
+"decidedAt": ""
+},
+{
+"id": "pl-f956f4973815-2027-28-spring-00340010",
+"year": "2027-28",
+"season": "אביב",
+"lecturer": "ד\"ר גיל מצפן",
+"courseCode": "00340010",
+"courseName": "דינמיקה",
+"credits": "5",
+"userId": "f956f4973815fbbb7c150fc8469fd3e1e59e9df0022ac6491679db152372f73c",
+"updatedAt": "2026-12-22T08:00:00+00:00",
+"status": "",
+"decidedAt": ""
+}
+]

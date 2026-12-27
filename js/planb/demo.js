@@ -1,0 +1,123 @@
+// Demo mode (planb/demo/build_demo.py): the online site with made-up data and no GitHub.
+// Loaded last, before js/main.js, and only in the demo build. What the GitHub job
+// (planb/actions/apply.py) does on the real site is done here in the browser: the
+// "published" files in data/ are the starting point, and changes are kept in this
+// browser's localStorage. Nothing is sent anywhere.
+(() => {
+  const { esc } = App.util;
+  const { csvRows, cell } = App.planb;
+  const P = App.planbConfig;
+  const DB = 'demo.db';                            // file name → its text after changes made here
+  const ADMIN = 'admin@example.org';
+  const PEOPLE = [['נועה תפוז', 'מרצה'], ['אורי ענן', 'מרצה'], ['עדי פטל', 'מתרגל/ת'], ['טל קיווי', 'סטודנט/ית']];
+
+  const db = () => { try { return JSON.parse(localStorage.getItem(DB)) || {}; } catch (e) { return {}; } };
+  const realFetch = window.fetch.bind(window);
+  async function read(name) {
+    const saved = db()[name];
+    return saved !== undefined ? saved : (await realFetch('data/' + name, { cache: 'no-store' })).text();
+  }
+  function write(files) {
+    try { localStorage.setItem(DB, JSON.stringify({ ...db(), ...files })); }
+    catch (e) { throw new Error('הדפדפן לא מאפשר לשמור (גלישה פרטית או אחסון מלא)'); }
+  }
+  window.fetch = async (url, opt) => {
+    const path = String(url).split('?')[0];
+    if (path.startsWith('api/')) return new Response('', { status: 404 });      // no sync server in the demo
+    const m = path.match(/^data\/([\w.-]+)$/);
+    return m ? new Response(await read(m[1]), { status: 200 }) : realFetch(url, opt);
+  };
+
+  // Changed rows replace or add rows by their first column; `remove` deletes.
+  async function upsert(name, csv, remove) {
+    const [head, ...rows] = csvRows(await read(name));
+    const map = new Map(rows.map(r => [r[0], r]));
+    const [newHead, ...changed] = csvRows(csv || '');
+    changed.forEach(r => map.set(r[0], head.map(h => r[newHead.indexOf(h)] ?? '')));
+    (remove || []).forEach(k => map.delete(k));
+    return '\ufeff' + [head, ...map.values()].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  }
+  const list = async name => JSON.parse(await read(name));
+
+  App.planb.send = async (action, payload) => {
+    const u = App.auth.user(), now = new Date().toISOString();
+    if (!u) throw new Error('צריך להיכנס מחדש');
+    if (action === 'events') return write({ 'events.csv': await upsert('events.csv', payload.csv, payload.remove) });
+    if (action === 'courses') return write({ 'courses.csv': await upsert('courses.csv', payload.csv, payload.remove) });
+    if (action === 'request') {
+      const all = await list('requests.json');
+      all.push({ ...payload, status: 'pending', requesterId: u.id, requesterName: u.name, createdAt: now, decidedAt: '' });
+      return write({ 'requests.json': JSON.stringify(all) });
+    }
+    if (action === 'approve' || action === 'reject') {
+      const all = await list('requests.json'), r = all.find(x => x.id === payload.id);
+      if (!r) throw new Error('הבקשה לא נמצאה');
+      Object.assign(r, { status: action === 'approve' ? 'approved' : 'rejected', decidedAt: now });
+      const files = { 'requests.json': JSON.stringify(all) };
+      if (action === 'approve') files['events.csv'] = await upsert('events.csv', payload.eventCsv);
+      return write(files);
+    }
+    if (action === 'plan') {
+      const names = Object.fromEntries(App.config.seasons.map(s => [s.id, s.name]));
+      const all = await list('plans.json');
+      const keep = all.filter(r => !(r.userId === u.id && r.year === payload.year));
+      const rows = payload.rows.map(r => ({ id: `pl-${u.id.slice(0, 12)}-${payload.year}-${r.season}-${r.courseCode}`, year: payload.year,
+        season: names[r.season], lecturer: u.lecturer || u.name, courseCode: r.courseCode, courseName: r.courseName,
+        credits: r.credits ?? '', userId: u.id, updatedAt: now, status: '', decidedAt: '' }));
+      rows.forEach(r => {                          // not changed: the admin's answer stays
+        const was = all.find(x => x.id === r.id);
+        if (was && was.courseName === r.courseName && String(was.credits) === String(r.credits)) Object.assign(r, { status: was.status, decidedAt: was.decidedAt });
+      });
+      return write({ 'plans.json': JSON.stringify([...keep, ...rows]) });
+    }
+    if (action === 'plan-decide') {
+      const all = await list('plans.json'), r = all.find(x => x.id === payload.id);
+      if (!r) throw new Error('הקורס כבר לא בתכנון');
+      Object.assign(r, { status: payload.status, decidedAt: payload.status ? now : '' });
+      return write({ 'plans.json': JSON.stringify(all) });
+    }
+    if (action === 'users') {
+      const data = await list('users.json');
+      const add = await Promise.all((payload.add || []).map(async x =>
+        ({ h: await App.auth.keyHash(x.key), n: x.name, r: x.role, l: x.lecturer, by: 'k' })));
+      const gone = new Set([...(payload.remove || []), ...add.map(x => x.h)]);
+      data.users = [...data.users.filter(x => !gone.has(x.h)), ...add];
+      usersChanged = true;
+      return write({ 'users.json': JSON.stringify(data) });
+    }
+    throw new Error('פעולה לא מוכרת');
+  };
+
+  // The sign-in code reads the users list once per page: read it again after a change.
+  let usersChanged = false;
+  App.bus.on('auth', u => { if (!u && usersChanged) location.reload(); });
+
+  // ---- sign-in: one click per role, and no password field (so nobody types a real one) ----
+  const login = App.features.find('login');
+  const draw = login.render;
+  login.render = (el, ctx) => {
+    draw(el, ctx);
+    el.querySelector('#adminBox').remove();
+    el.querySelector('#keyForm').insertAdjacentHTML('beforebegin', `
+      <div class="demologin"><p>בחרו תפקיד להתנסות. אפשר להתנתק ולהחליף תפקיד בכל רגע.</p>
+        <button type="button" id="demoAdmin">כניסה כמנהלת לדוגמה</button>
+        ${PEOPLE.map(([n, r]) => `<button type="button" class="ghost" data-who="${esc(n)}">${esc(n)} · ${esc(r)}</button>`).join('')}
+        <div class="or"><span>או עם מפתח, כמו באתר האמיתי</span></div></div>`);
+    el.querySelector('#key').placeholder = 'למשל נועהתפוז';
+    el.querySelector('#demoAdmin').onclick = () => App.auth.finish('מנהלת לדוגמה', [ADMIN], 'demo');
+    el.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => App.auth.loginKey(b.dataset.who); });
+  };
+
+  // ---- the strip above every page ----
+  document.body.insertAdjacentHTML('afterbegin', `<div class="demobar" dir="rtl"><span><b>הדגמה.</b> השמות והשיבוצים בדויים.
+    שינויים נשמרים רק בדפדפן הזה, ואף אחד אחר לא רואה אותם.</span><button type="button" class="ghost">איפוס ההדגמה</button></div>`);
+  document.querySelector('.demobar button').onclick = () => {
+    if (!confirm('למחוק את השינויים שעשיתם ולהתחיל מחדש?')) return;
+    [localStorage, sessionStorage].forEach(s => Object.keys(s).filter(k => k.startsWith('demo.')).forEach(k => s.removeItem(k)));
+    location.reload();
+  };
+  document.head.insertAdjacentHTML('beforeend', `<style>
+    .demobar{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;justify-content:center;padding:.45rem 1rem;background:#ffe9a8;color:#3a2c00;font-size:.9rem}
+    .demobar button{padding:.2rem .7rem;font-size:.85rem;color:#3a2c00;background:transparent;border:1px solid #3a2c00}
+    .demologin{display:grid;gap:.5rem;margin-bottom:.5rem}</style>`);
+})();

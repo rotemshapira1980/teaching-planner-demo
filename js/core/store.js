@@ -1,0 +1,150 @@
+// Data access layer. Same method names the real API client will have, so
+// swapping localStorage for fetch('/api/...') changes only this file.
+App.store = (() => {
+  const KEY = 'demo.scheduler.week.v1';
+  const OLD = 'demo.scheduler.v1';          // date-based data saved by the first prototype
+  let db = null;
+
+  // Turn dated bookings and requests into weekly ones (weekday + slot).
+  function fromDated(old) {
+    const seen = new Set();
+    const conv = x => {
+      const s = App.week.slotAt(x.start);
+      if (!s || !x.date) return null;
+      const { date, ...rest } = x;
+      return { ...rest, day: App.util.parseYmd(date).getDay(), start: s.start, end: s.end };
+    };
+    const once = (e, label) => { const k = [e.resourceId, e.day, e.start, label].join('|'); return !seen.has(k) && seen.add(k); };
+    return {
+      events: (old.events || []).map(conv).filter(e => e && once(e, e.title)),
+      requests: (old.requests || []).map(conv).filter(Boolean),
+      outbox: old.outbox || [],
+      ruleState: {}
+    };
+  }
+
+  function load() {
+    if (db) return db;
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) db = JSON.parse(raw);
+      else { const old = localStorage.getItem(OLD); if (old) db = fromDated(JSON.parse(old)); }
+    } catch (e) { db = null; }
+    if (!db || !Array.isArray(db.events)) db = App.seed();
+    // Data saved before courses existed: title → course name, owner → lecturer.
+    const upgrade = x => {
+      if (x.courseName === undefined && x.title !== undefined) x.courseName = x.title;
+      if (x.lecturer === undefined && x.owner !== undefined) x.lecturer = x.owner;
+      delete x.title; delete x.owner;
+      return x;
+    };
+    db.events.forEach(upgrade);
+    db.courses = Array.isArray(db.courses) ? db.courses : App.seed().courses;
+    db.requests = db.requests || [];
+    // Drop the made-up sample courses of the first prototype, with their bookings and requests.
+    const sample = new Set(App.seed.SAMPLE_CODES || []);
+    db.courses = db.courses.filter(c => !sample.has(c.code));
+    db.events = db.events.filter(e => !sample.has(e.courseCode));
+    db.requests = db.requests.filter(r => !sample.has(r.courseCode));
+    db.ruleState = db.ruleState || {};
+    db.outbox = db.outbox || [];
+    // Courses from an imported file that are not in the week yet (see App.csv parse → skipped).
+    db.unplaced = db.unplaced || [];
+    // Bookings saved before sessions had a group get one (App.week.assignGroups).
+    App.week.assignGroups(db.events);
+    persist();
+    return db;
+  }
+  function persist() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { /* memory only */ } }
+  function save() { persist(); App.bus.emit('data'); }
+  // A local change to events: saved here, then pushed to the CSV file by App.sync.
+  function eventsChanged(ids) { save(); App.bus.emit('events-changed', ids); }
+
+  // Undo keeps snapshots of the bookings before each change made on the schedule.
+  const undo = [];
+  const snap = () => { undo.push(JSON.stringify(load().events)); if (undo.length > 50) undo.shift(); };
+
+  return {
+    events: () => load().events,
+    courses: () => load().courses,
+    // Add courses, or update ones with the same number. `onlyNew` keeps the
+    // catalog's entry when a course is already there (used for bookings files).
+    upsertCourses(list, { onlyNew = false } = {}) {
+      const all = load().courses;
+      let added = 0, updated = 0;
+      for (const c of list) {
+        const old = all.find(x => x.code === c.code);
+        if (!old) { all.push({ code: c.code, name: c.name || '', credits: c.credits ?? null, offered: c.offered || '' }); added++; }
+        else if (!onlyNew) {
+          if (c.name) old.name = c.name;
+          if (c.credits != null) old.credits = c.credits;
+          if (c.offered !== undefined) old.offered = c.offered;
+          updated++;
+        }
+      }
+      all.sort((a, b) => a.code.localeCompare(b.code));
+      save();
+      return { added, updated };
+    },
+    removeCourse(code) { db.courses = load().courses.filter(c => c.code !== code); save(); },
+    requests: () => load().requests,
+    outbox: () => load().outbox,
+    ruleState: () => load().ruleState,
+    addEvent(e, { record = true } = {}) { if (record) snap(); if (!e.group) e.group = e.id; load().events.push(e); eventsChanged([e.id]); },
+    updateEvent(id, patch) {
+      const e = load().events.find(x => x.id === id);
+      if (!e) return null;
+      snap();
+      Object.assign(e, patch);
+      eventsChanged([id]);
+      return e;
+    },
+    removeEvent(id) {
+      if (!load().events.some(x => x.id === id)) return;
+      snap();
+      db.events = db.events.filter(x => x.id !== id);
+      eventsChanged([id]);
+    },
+    // Several changes as one step (one Undo): patches = { id: patch }, remove = [ids], add = [events].
+    changeEvents(patches = {}, remove = [], add = []) {
+      const ids = [...Object.keys(patches), ...remove, ...add.map(e => e.id)];
+      if (!ids.length) return;
+      snap();
+      load().events.forEach(e => { if (patches[e.id]) Object.assign(e, patches[e.id]); });
+      if (remove.length) db.events = db.events.filter(e => !remove.includes(e.id));
+      db.events.push(...add);
+      eventsChanged(ids);
+    },
+    canUndo: () => undo.length > 0,
+    undo() {
+      const s = undo.pop();
+      if (!s) return false;
+      const prev = JSON.parse(s);
+      const ids = new Set([...load().events, ...prev].map(e => e.id));
+      db.events = prev;
+      eventsChanged([...ids]);
+      return true;
+    },
+    // Events read from the CSV file replace the local list (no push back).
+    replaceEvents(list) { App.week.assignGroups(list); load().events = list; save(); },
+    unplaced: () => load().unplaced,
+    setUnplaced(list) { load().unplaced = list; save(); },
+    dropUnplaced(id) { db.unplaced = load().unplaced.filter(u => u.id !== id); save(); },
+    // Events imported by the person replace the list and are pushed to the file.
+    importEvents(list) { snap(); const ids = new Set([...load().events, ...list].map(e => e.id)); db.events = list; eventsChanged([...ids]); },
+    addRequest(r) { load().requests.push(r); save(); },
+    updateRequest(id, patch) { const r = load().requests.find(x => x.id === id); if (r) Object.assign(r, patch); save(); return r; },
+    sendMail(m) { load().outbox.unshift({ id: App.util.uid('mail'), at: new Date().toISOString(), ...m }); save(); },
+    setRule(id, on) { load().ruleState[id] = on; save(); },
+    // Reset requests and settings. When a CSV file is connected, its events are kept.
+    reset() {
+      const before = load().events;
+      const keep = App.sync && App.sync.mode() === 'file' ? before : null;
+      const courses = load().courses;
+      db = App.seed();
+      if (courses.length) db.courses = courses;      // the course catalog survives a reset
+      undo.length = 0;
+      if (keep) { db.events = keep; save(); } else eventsChanged([...new Set([...before, ...db.events].map(e => e.id))]);
+    }
+  };
+})();
