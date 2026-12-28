@@ -82,15 +82,10 @@
         ({ h: await App.auth.keyHash(x.key), n: x.name, r: x.role, l: x.lecturer, by: 'k' })));
       const gone = new Set([...(payload.remove || []), ...add.map(x => x.h)]);
       data.users = [...data.users.filter(x => !gone.has(x.h)), ...add];
-      usersChanged = true;
       return write({ 'users.json': JSON.stringify(data) });
     }
     throw new Error('פעולה לא מוכרת');
   };
-
-  // The sign-in code reads the users list once per page: read it again after a change.
-  let usersChanged = false;
-  App.bus.on('auth', u => { if (!u && usersChanged) location.reload(); });
 
   // ---- texts about saving: here nothing leaves this browser ----
   const here = 'נשמר בדפדפן הזה בלבד';

@@ -102,6 +102,12 @@
   const b64 = text => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
   async function dispatch(action, payload) {
+    if (local.on && action === 'users') {          // the admin computer: planb/run.py writes users.csv
+      const res = await fetch('api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+        .catch(() => { throw new Error(T.users.offline); });
+      if (!res.ok) throw new Error(res.status === 423 ? T.users.locked : T.users.refused(res.status));
+      return;
+    }
     const g = P.github, data = b64(JSON.stringify(payload));
     if (!g.dispatchKey) throw new Error(T.online.noKey);
     const token = await App.auth.proof(action, data);
@@ -376,6 +382,7 @@
   let userRows = null;                             // null: not loaded; 'error'
 
   async function loadUsers() {
+    App.auth.forgetUsers();                        // "sign in as a lecturer" offers the new list too
     try {
       const res = await fetch('data/users.json?t=' + Date.now(), { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -427,7 +434,7 @@
     render(el, ctx) {
       const U = T.users, st = ctx.state.us = ctx.state.us || { q: '', role: '', asked: false }, keys = keysMode();
       if (!st.asked) { st.asked = true; loadUsers(); }
-      const head = ui.page({ title: U.title, sub: local.on ? U.localSub : U.sub, actions: local.on ? '' : `<button type="button" id="new">${icon('plus')}${U.add}</button>` });
+      const head = ui.page({ title: U.title, sub: U.sub, actions: `<button type="button" id="new">${icon('plus')}${U.add}</button>` });
       if (!Array.isArray(userRows)) { el.innerHTML = head + (userRows ? ui.empty(U.failed) : `<p class="muted">${T.common.loading}</p>`); return; }
       const words = ui.plain(st.q).split(' ').filter(Boolean);
       const rows = userRows.filter(u => (!st.role || roleKey(u.r) === st.role) && words.every(w => ui.plain(`${u.n} ${u.l || ''}`).includes(w)));
@@ -436,12 +443,12 @@
           <p class="muted small" role="status">${T.common.results(rows.length)}</p></div>
         ${ui.table({ caption: U.title, rows, none: ui.empty(U.none), cols: [{ t: U.name, c: u => `<b>${esc(u.n || U.noName)}</b>` }, { t: U.role, c: u => esc(U.roles[roleKey(u.r)] || u.r) },
           ...(keys ? [{ t: U.key, c: u => (u.k ? esc(u.k) : `<span class="muted">${U.custom}</span>`) }] : []), { t: U.lect, c: u => esc(u.l || T.common.none) },
-          ...(local.on ? [] : [{ t: '', cls: 'act', c: u => (u.wait ? `<span class="muted">${u.wait}</span>` : `<span class="rowacts"><button type="button" class="iconbtn" data-del="${esc(u.h)}" aria-label="${U.remove}: ${esc(u.n)}" title="${U.remove}">${icon('trash')}</button><button type="button" class="ghost compact" data-edit="${esc(u.h)}" aria-label="${T.common.edit}: ${esc(u.n)}">${T.common.edit}</button></span>`) }])] })}
+          { t: '', cls: 'act', c: u => (u.wait ? `<span class="muted">${u.wait}</span>` : `<span class="rowacts"><button type="button" class="ghost compact" data-edit="${esc(u.h)}" aria-label="${T.common.edit}: ${esc(u.n)}">${T.common.edit}</button><button type="button" class="danger ghost compact" data-del="${esc(u.h)}" aria-label="${U.remove}: ${esc(u.n)}">${icon('trash')}${U.remove}</button></span>`) }] })}
         <p class="small muted" style="margin-top:12px">${keys ? U.admin : U.hidden}</p>`;
       const $ = q => el.querySelector(q), byHash = h => userRows.find(u => u.h === h);
       $('#us-q').oninput = e => { st.q = e.target.value; App.shell.refresh(); };
       $('#us-role').onchange = e => { st.role = e.target.value; App.shell.refresh(); };
-      if ($('#new')) $('#new').onclick = () => editUser(null, ctx);
+      $('#new').onclick = () => editUser(null, ctx);
       el.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => editUser(byHash(b.dataset.edit), ctx); });
       el.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
         const u = byHash(b.dataset.del);

@@ -203,7 +203,7 @@ App.auth = (() => {
     status: () => status,
     mode, normKey, keyHash,
     proof,                                      // (action, payload as base64) → sign-in proof for the job
-    loginKey, loginAdmin, users,
+    loginKey, loginAdmin, users, forgetUsers() { usersPromise = null; },
     loginAs, backToAdmin, isAdminAsLecturer: () => !!adminUser,
     loginMicrosoft, loginLocalAdmin, isLocalAdminHost, handleRedirect, adminEmail,
     finish,                                     // (name, [emails], method): used by the tests
