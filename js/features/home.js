@@ -1,10 +1,27 @@
-// Page: the first page after signing in. For the manager: what waits for an answer or needs
-// fixing, each line leading to the right page already filtered. For lecturers and TAs: their
-// week, their yearly plan and their requests. Every number is counted from the data.
+// Page: the first page after signing in, made of cubes; each one opens the right page, already
+// filtered. For the manager: what waits for an answer or needs fixing, the yearly plan and the
+// courses. For lecturers and TAs: their next lesson, their plan, their requests and exams.
+// Every number is counted from the data. The looks are the .cubes classes in css/app.css.
 (() => {
-  const { esc } = App.util, ui = App.ui, { icon, ltr } = ui;
-  const T = App.t.home, W = App.week, C = App.courses, S = App.scheduling;
-  const ago = (a, b) => String(b.at).localeCompare(String(a.at));
+  const { esc, ymd } = App.util, ui = App.ui, { icon, ltr } = ui;
+  const T = App.t.home, K = App.t.common, W = App.week, C = App.courses, S = App.scheduling;
+  const two = n => String(n).padStart(2, '0');
+
+  const cube = (cls, go, body) => `<button type="button" class="cube ${cls}" data-go="${go}">${body}</button>`;
+  const num = (n, label) => `<b class="fig">${n}</b><span class="lab">${label}</span>`;
+  // The part that is done, as a ring; the words under it say the same.
+  const ring = (a, b) => {
+    const c = 2 * Math.PI * 52;
+    return `<svg class="ring" viewBox="0 0 128 128" aria-hidden="true"><circle cx="64" cy="64" r="52"/>${a && b ? `<circle class="on" cx="64" cy="64" r="52" stroke-dasharray="${c * a / b} ${c}" transform="rotate(-90 64 64)"/>` : ''}<text x="64" y="74">${b ? `${a}/${b}` : '0'}</text></svg>`;
+  };
+  // A small cube for each page of the side menu.
+  const shortcuts = (u, skip) => `<nav class="quick" aria-label="${T.quick}">${App.features.all().filter(f => f.id !== 'home' && !f.public && !skip.includes(f.id) && (typeof f.nav === 'function' ? f.nav(u) : f.nav) && App.features.allowed(f, u))
+    .map(f => `<button type="button" class="cube" data-quick="${esc(f.route)}">${icon(f.icon)}<span class="lab">${esc(typeof f.title === 'function' ? f.title(u) : f.title)}</span></button>`).join('')}</nav>`;
+  const sub = () => (App.planbConfig ? esc(App.t.app.year(App.planbConfig.planYearName)) : '');
+  function wire(el, ctx, go) {
+    el.querySelectorAll('[data-go]').forEach(b => { b.onclick = go[b.dataset.go] || (() => ctx.go(b.dataset.go)); });
+    el.querySelectorAll('[data-quick]').forEach(b => { b.onclick = () => ctx.go(b.dataset.quick); });
+  }
 
   function boss(el, ctx) {
     const items = S.items(), issues = S.issues(items), plan = App.plan && App.plan.summary(), st = ctx.state;
@@ -13,37 +30,42 @@
     // Opens the schedule on the season that has the problem.
     const toIssue = k => () => { const x = items.find(i => issues.get(i.id)?.[k]); Object.assign(st, { season: S.seasonOf(x) || 'winter', semester: W.semOf(x) === W.NONE ? W.NONE : 'all', f: { issue: k } }); ctx.go('schedule'); };
     const go = { requests: () => { st.rq = { tab: 'pending' }; ctx.go('requests'); }, planWaiting: () => { st.pl = { status: 'waiting' }; ctx.go('plan'); }, multi: () => { st.pl = { status: 'multi' }; ctx.go('plan'); }, unplaced: () => ctx.go('schedule'),
-      banned: toIssue('banned'), clash: toIssue('clash'), lecturer: toIssue('lecturer'), missing: toIssue('missing') };
+      banned: toIssue('banned'), clash: toIssue('clash'), lecturer: toIssue('lecturer'), missing: toIssue('missing'), unscheduled: () => { st.co = { sched: 'no' }; ctx.go('courses'); } };
     const todo = ['requests', 'planWaiting', 'banned', 'clash', 'lecturer', 'missing', 'multi', 'unplaced'].filter(k => n[k]);
-    const all = App.catalog.courses(), sess = S.sessionCount(), runs = S.runs(items.filter(x => x.kind === 'booked'));
-    const noTeacher = new Set(items.filter(x => x.kind === 'booked' && x.c.type === 'הרצאה' && !x.c.lecturer).map(x => x.courseCode)).size;
-    const log = [...ctx.store.requests().map(r => (r.decidedAt ? { at: r.decidedAt, text: T.gotReq(C.info(r).name, App.t.status[r.status]) } : { at: r.createdAt, text: T.sentReq(r.requesterName, C.info(r).name) })), ...(plan ? plan.sent.map(p => ({ at: p.at, text: T.sentPlan(p.name) })) : [])].filter(x => x.at).sort(ago).slice(0, 6);
-    el.innerHTML = `${ui.page({ title: T.title })}<div class="cols"><div>
-      <section class="panel"><h2>${T.todo}</h2>${todo.length ? `<ul class="todo">${todo.map(k => `<li><button type="button" data-go="${k}" class="${k === 'banned' || k === 'clash' ? 'bad' : ''}"><b>${n[k]}</b><span>${T.items[k]}</span>${icon('next')}</button></li>`).join('')}</ul>` : `<p class="muted">${T.nothing}</p>`}</section>
-      ${plan ? `<section class="panel"><div class="phead"><h2>${T.planProgress}</h2><button type="button" class="link" data-go="plan">${T.openPlan}</button></div><p>${T.planSent(plan.submitted, plan.lecturers)}</p><div class="meter" role="img" aria-label="${T.planSent(plan.submitted, plan.lecturers)}"><i style="width:${plan.lecturers ? Math.round(100 * plan.submitted / plan.lecturers) : 0}%"></i></div>
-        ${plan.missing.length ? `<details><summary class="muted">${T.missing(plan.missing.length)}</summary><p class="names">${plan.missing.map(x => `<span>${esc(x)}</span>`).join('')}</p></details>` : ''}</section>` : ''}</div>
-      <div><section class="panel"><h2>${T.state}</h2><ul class="todo">${[['sessions', runs.length], ['scheduled', all.filter(c => sess.has(c.code)).length], ['unscheduled', all.filter(c => !sess.has(c.code)).length], ['noTeacher', noTeacher]].map(([k, v]) => `<li><button type="button" data-go="${k}"><b>${v}</b><span>${T[k]}</span>${icon('next')}</button></li>`).join('')}</ul></section>
-      <section class="panel"><h2>${T.recent}</h2>${log.length ? `<ul class="log">${log.map(x => `<li>${esc(x.text)}<small>${esc(ui.dateTime(x.at))}</small></li>`).join('')}</ul>` : `<p class="muted">${T.noRecent}</p>`}</section></div></div>`;
-    Object.assign(go, { plan: () => ctx.go('plan'), sessions: () => ctx.go('schedule'), scheduled: () => { st.co = { sched: 'yes' }; ctx.go('courses'); }, unscheduled: () => { st.co = { sched: 'no' }; ctx.go('courses'); }, noTeacher: () => (n.missing ? toIssue('missing')() : ctx.go('schedule')) });
-    el.querySelectorAll('[data-go]').forEach(b => { b.onclick = go[b.dataset.go]; });
+    const all = App.catalog.courses(), sess = S.sessionCount(), runs = S.runs(items.filter(x => x.kind === 'booked')).length, placed = all.filter(c => sess.has(c.code)).length;
+    el.innerHTML = `${ui.page({ title: T.title, sub: sub() })}<div class="cubebox"><div class="cubes">
+      <section class="cube big${App.plan ? '' : ' full'}"><h2>${T.todo}</h2><b class="fig">${todo.reduce((k, x) => k + n[x], 0)}</b>${todo.length ? `<div class="in">${todo.map(k => `<button type="button" data-go="${k}">${num(n[k], T.items[k](n[k]))}</button>`).join('')}</div>` : `<p>${T.nothing}</p>`}</section>
+      ${App.plan ? cube('sky tall', 'plan', `<h2>${T.planProgress}</h2>${plan ? `${ring(plan.submitted, plan.lecturers)}<span class="lab">${T.planSent(plan.submitted, plan.lecturers)}</span>` : `<span class="lab">${K.loading}</span>`}`) : ''}
+      ${cube('w2', 'schedule', num(runs, T.sessions))}
+      ${cube('w4', 'unscheduled', `<span class="pair"><span>${num(placed, T.scheduled)}</span><span>${num(all.length - placed, T.unscheduled)}</span></span><span class="split" aria-hidden="true"><i style="flex:${placed}"></i><i style="flex:${all.length - placed}"></i></span>`)}
+      ${shortcuts(ctx.user, ['requests', 'settings'])}</div></div>`;
+    wire(el, ctx, go);
+  }
+
+  // The first lesson that did not end yet; the week repeats, so after the last one comes the first.
+  function nextOf(runs) {
+    const now = new Date(), key = (d, t) => d + t, at = key(now.getDay(), `${two(now.getHours())}:${two(now.getMinutes())}`);
+    return runs.find(r => key(r.day, r.items[r.items.length - 1].end) > at) || runs[0];
   }
 
   function own(el, ctx) {
-    const u = ctx.user, me = u.lecturer || u.name, st = ctx.state, now = App.config.seasons;
+    const u = ctx.user, me = u.lecturer || u.name, seasons = App.config.seasons, spring = [2, 3, 4, 5, 6, 7].includes(new Date().getMonth());
     const items = S.items().filter(x => x.kind === 'booked' && S.names(x.lecturer).includes(me)), codes = new Set(items.map(x => x.courseCode));
-    const season = st.hs || (now.find(s => items.some(x => S.inSeason(x, s.id))) || now[0]).id;
-    const runs = S.runs(items.filter(x => S.inSeason(x, season))).sort((a, b) => a.day - b.day || a.start - b.start);
-    const mine = ctx.store.requests().filter(r => r.requesterId === u.id).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-    const plan = App.can('plan.submit') && App.plan ? App.plan.mine(u) : null, exams = App.exams ? App.exams.all().filter(x => codes.has(x.code) && x.date) : [];
-    el.innerHTML = `${ui.page({ title: T.hello(u.name), actions: `<button type="button" data-go="request">${icon('plus')}${T.newReq}</button>` })}<div class="cols"><div>
-      <section class="panel"><div class="phead"><h2>${T.myWeek}</h2>${ui.seg('hs', now.map(s => [s.id, s.name]), season, App.t.schedule.season)}</div>
-        ${W.days().filter(d => runs.some(r => r.day === d)).map(d => `<div class="dayrow"><h3>${esc(W.dayName(d))}</h3><div>${runs.filter(r => r.day === d).map(r => `<p>${ltr(S.runTime(r))} · <b>${esc(r.items[0].c.name)}</b> <span class="muted">${esc([r.items[0].c.type, S.roomName(r.items[0].resourceId)].join(' · '))}</span></p>`).join('')}</div></div>`).join('') || `<p class="muted">${T.noMyWeek}</p>`}
-        <p style="margin-top:12px"><button type="button" class="link" data-go="schedule">${T.fullWeek}</button></p></section></div>
-      <div>${plan ? `<section class="panel"><h2>${T.myPlan}</h2><p>${plan.draft ? T.planDraft : plan.rows.length ? T.planState(plan.rows.filter(r => r.status === 'approved').length, plan.rows.filter(r => !r.status).length, plan.rows.filter(r => r.status === 'rejected').length) : T.planNone}</p><p style="margin-top:12px"><button type="button" class="${plan.rows.length && !plan.draft ? 'ghost' : ''}" data-go="plan">${T.openPlan}</button></p></section>` : ''}
-        <section class="panel"><h2>${T.myReq}</h2>${mine.length ? `<ul class="log">${mine.slice(0, 4).map(r => `<li>${ui.chip(r.status)} ${esc(C.info(r).name)}<small>${esc(W.dayName(r.day))} ${ltr(r.start)}</small></li>`).join('')}</ul><p style="margin-top:12px"><button type="button" class="link" data-go="requests">${T.allReq}</button></p>` : `<p class="muted">${T.noReq}</p>`}</section>
-        ${codes.size && App.exams ? `<section class="panel"><h2>${T.myExams}</h2>${exams.length ? `<ul class="log">${exams.map(x => `<li><b>${esc(x.name)}</b><small>${esc(x.day)}, ${ltr(x.shown)}</small></li>`).join('')}</ul>` : `<p class="muted">${T.noExams}</p>`}</section>` : ''}</div></div>`;
-    el.querySelectorAll('[data-go]').forEach(b => { b.onclick = () => ctx.go(b.dataset.go); });
-    el.querySelectorAll('[data-hs]').forEach(b => { b.onclick = () => { st.hs = b.dataset.hs; App.shell.refresh(); }; });
+    // This time of the year's lessons, or the other season's when there are none.
+    const bySeason = id => items.filter(x => S.inSeason(x, id)), order = seasons.slice().sort((a, b) => ((b.id === 'spring') === spring) - ((a.id === 'spring') === spring));
+    const season = order.find(s => bySeason(s.id).length) || order[0], mine = bySeason(season.id);
+    const runs = S.runs(mine).sort((a, b) => a.day - b.day || a.start - b.start), next = nextOf(runs);
+    const waiting = ctx.store.requests().filter(r => r.requesterId === u.id && r.status === 'pending').length;
+    const plan = App.can('plan.submit') && App.plan ? App.plan.mine(u) : null, showPlan = App.can('plan.submit') && App.plan, count = s => plan.rows.filter(r => (r.status || '') === s).length;
+    const exam = App.exams && App.exams.all().filter(x => codes.has(x.code) && x.date >= ymd(new Date())).sort((a, b) => a.date.localeCompare(b.date))[0];
+    el.innerHTML = `${ui.page({ title: T.hello(u.name), sub: sub() })}<div class="cubebox"><div class="cubes">
+      <section class="cube big${showPlan ? '' : ' full'}"><h2>${T.next}</h2>${next ? `<div><b class="name">${esc(next.items[0].c.name)}</b><p>${esc(T.onDay(W.dayName(next.day)))}, ${ltr(S.runTime(next))}, ${esc(S.roomName(next.items[0].resourceId))} · ${esc(App.t.schedule.seasonName(season.name))}</p></div>
+        <div class="in"><div>${num(runs.length, T.lessons(runs.length))}</div><div>${num(mine.length, T.hours(mine.length))}</div><div>${num(new Set(mine.map(x => x.courseCode)).size, T.courses(new Set(mine.map(x => x.courseCode)).size))}</div></div>` : `<p>${T.noMyWeek}</p>`}</section>
+      ${showPlan ? cube('sky tall', 'plan', `<h2>${T.myPlan}</h2>${plan ? `${ring(count('approved'), plan.rows.length)}<span class="lab">${plan.draft ? T.planDraft : plan.rows.length ? T.planState(count('approved'), count(''), count('rejected')) : T.planNone}</span>` : `<span class="lab">${K.loading}</span>`}`) : ''}
+      ${cube(App.exams ? 'w3' : 'w6', 'requests', num(waiting, T.reqWait(waiting)))}
+      ${App.exams ? cube('w3', 'exams', exam ? num(ltr(exam.shown.slice(0, 5)), `${T.nextExam}: ${esc(exam.name)}`) : num(0, T.noExams)) : ''}
+      ${shortcuts(u, [])}</div></div>`;
+    wire(el, ctx, {});
   }
 
   App.features.register({
