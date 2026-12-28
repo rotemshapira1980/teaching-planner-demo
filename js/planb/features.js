@@ -74,7 +74,6 @@
     };
   }
   App.shell.extend({
-    year: T.app.year(P.planYearName),
     account: u => (App.auth.mode() === 'keys' && u.roles.includes('manager') ? [{ id: 'asLec', icon: 'swap', label: T.as.enter, run: pickLecturer }] : []),
     banner: u => (App.auth.isAdminAsLecturer() ? { id: 'asBack', text: T.as.banner(u.name), label: T.as.back, run: () => { App.auth.backToAdmin(); App.router.go('home'); } } : null)
   });
@@ -144,14 +143,12 @@
     App.store.upsertCourses([]);                    // sorts and saves
   }
   function replaceRequests(list) {
-    const arr = App.store.requests();
-    arr.splice(0, arr.length, ...list);
-    App.store.updateRequest('\u0000', {});          // saves (no such request)
+    App.store.replaceRequests(list);
   }
   const REQ_COLS = ['id', 'status', 'semester', 'day', 'start', 'end', 'resourceId', 'courseCode', 'courseName', 'credits', 'type',
-    'lecturer', 'purpose', 'requesterId', 'requesterName', 'requesterEmail', 'createdAt', 'decidedAt', 'decidedBy'];
+    'lecturer', 'purpose', 'requesterId', 'requesterName', 'requesterEmail', 'createdAt', 'decidedAt', 'decidedBy', 'year', 'season'];
   const cell = v => { const s = String(v ?? ''); return /[",\n\r;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const requestsToCsv = list => '\ufeff' + [REQ_COLS.join(','), ...list.map(r => REQ_COLS.map(k => cell(r[k])).join(','))].join('\r\n') + '\r\n';
+  const requestsToCsv = list => '\ufeff' + [REQ_COLS.join(','), ...list.map(r => REQ_COLS.map(k => cell(k === 'season' ? App.term.seasonName(r.season) : r[k])).join(','))].join('\r\n') + '\r\n';
   function csvRows(text) {                         // RFC 4180 reader
     const rows = []; let row = [], f = '', q = false;
     text = text.replace(/^\ufeff/, '');
@@ -174,7 +171,7 @@
       const o = {};
       head.forEach((h, i) => { const v = r[i] ?? ''; o[h] = num.has(h) && v !== '' ? Number(v) : v; });
       if (o.credits === '') o.credits = null;
-      return o;
+      return App.term.stamp(o);
     }).filter(o => o.id);
   }
 
@@ -212,9 +209,25 @@
     return { pull, push };
   }
 
+  // A small shared file changed in one step: read it, change its text, write it; again if it
+  // changed meanwhile. A file that does not exist yet reads as empty.
+  App.planb.editCsv = async (url, change) => {
+    for (let i = 0; i < 4; i++) {
+      const r = await fetch(url, { cache: 'no-store' });
+      if (!r.ok && r.status !== 404) throw new Error('HTTP ' + r.status);
+      const tag = r.ok ? r.headers.get('ETag') : null;
+      const w = await fetch(url, { method: 'PUT', body: change(r.ok ? await r.text() : ''),
+        headers: { 'Content-Type': 'text/csv; charset=utf-8', ...(tag ? { 'If-Match': tag } : {}) } });
+      if (w.ok) return;
+      if (w.status === 423) throw new Error(T.sync.fileLocked(url.split('/').pop()));
+      if (w.status !== 409) throw new Error('HTTP ' + w.status);
+    }
+    throw new Error(T.plan.busy);
+  };
+
   const coursesText = () => '\ufeff' + CSV.stringifyCourses(App.store.courses());
   const shared = [
-    syncFile('api/requests.csv', requestsToCsv, t => replaceRequests(csvToRequests(t)), () => App.store.requests()),
+    syncFile('api/requests.csv', requestsToCsv, t => replaceRequests(csvToRequests(t)), () => App.store.allRequests()),
     syncFile('api/courses.csv', l => '\ufeff' + CSV.stringifyCourses(l), t => replaceCourses(CSV.parseCourses(t).courses), () => App.store.courses())
   ];
 
@@ -281,7 +294,7 @@
     clearTimeout(evTimer);
     evTimer = setTimeout(() => {
       const ids2 = [...dirtyEv]; dirtyEv.clear();
-      const now = new Map(App.store.events().map(e => [e.id, e]));
+      const now = new Map(App.store.allEvents().map(e => [e.id, e]));
       const known = new Set([...pub.events.map(e => e.id), ...pending.events.keys()]);
       const rows = ids2.filter(id => now.has(id)).map(id => copy(now.get(id)));
       const remove = ids2.filter(id => !now.has(id) && known.has(id));

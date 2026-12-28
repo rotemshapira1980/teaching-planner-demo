@@ -65,31 +65,20 @@
     }
   });
 
-  // The seasons something is given in; an elective not marked for a season has none known.
-  const seasonOf = x => (W.semOf(x) === W.ELECTIVE ? App.courses.offered(x.courseCode)
-    : W.semOf(x) === W.NONE ? '' : W.seasonOf(W.semOf(x)).id);
   // One booking may name several lecturers: "name, name".
   const names = s => String(s || '').split(',').map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean);
 
-  // Blocks only when both are surely in the same season. When an elective's season is
-  // not known the request may be sent, with a warning.
   R.register({
     id: 'lecturer', label: 'התנגשות למרצה',
-    description: 'המרצה לא משובץ, ואין לו בקשה ממתינה, באותו יום ושעה באותה עונה (חורף או אביב).',
+    description: 'המרצה לא משובץ, ואין לו בקשה ממתינה, באותו יום ושעה באותו סמסטר.',
     check: (q, c) => {
       const who = names(q.lecturer);
       if (!who.length) return { ok: true };
-      const hits = [...c.events, ...c.requests.filter(x => x.status === 'pending' && x.id !== q.ignoreId)]
-        .filter(x => x.day === q.day && x.start === q.start && names(x.lecturer).some(n => who.includes(n)));
-      const mine = seasonOf(q);
-      const text = x => {
-        const i = App.courses.info(x);
-        return `${i.name || i.code} · ${App.courses.requestType(i.type)} · ${W.semName(W.semOf(x))}${x.status === 'pending' ? ', בקשה ממתינה' : ''}`;
-      };
-      const sure = hits.find(x => mine && seasonOf(x) === mine);
-      if (sure) return { ok: false, message: `${who.join(', ')} כבר ב${W.label(sure)}: ${text(sure)}` };
-      const maybe = hits.find(x => !mine || !seasonOf(x));
-      return maybe ? { ok: true, warn: true, message: `ייתכן שיש התנגשות עם ${text(maybe)}. לא ידוע אם שניהם באותה עונה` } : { ok: true };
+      const hit = [...c.events, ...c.requests.filter(x => x.status === 'pending' && x.id !== q.ignoreId)]
+        .find(x => x.day === q.day && x.start === q.start && names(x.lecturer).some(n => who.includes(n)));
+      if (!hit) return { ok: true };
+      const i = App.courses.info(hit);
+      return { ok: false, message: `${who.join(', ')} כבר ב${W.label(hit)}: ${i.name || i.code} · ${App.courses.requestType(i.type)} · ${W.semName(W.semOf(hit))}${hit.status === 'pending' ? ', בקשה ממתינה' : ''}` };
     }
   });
 

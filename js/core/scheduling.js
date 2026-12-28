@@ -7,32 +7,26 @@ App.scheduling = (() => {
   const names = s => String(s || '').split(',').map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean);
   const roomName = id => (App.config.resources.find(r => r.id === id) || { name: id }).name;
 
-  // Bookings and waiting requests, each with its course details (c) and kind.
+  // The chosen term's bookings and waiting requests, each with its course details (c) and kind.
   const items = () => [
     ...App.store.events().map(e => ({ ...e, kind: 'booked', c: C.info(e) })),
     ...App.store.requests().filter(r => r.status === 'pending').map(r => ({ ...r, kind: 'pending', c: C.info(r) }))];
-
-  // The season something is surely in, or '' (an elective not marked, or no semester).
-  const seasonOf = x => (W.semOf(x) === W.ELECTIVE ? C.offered(x.courseCode) : W.semOf(x) === W.NONE ? '' : W.seasonOf(W.semOf(x)).id);
-  // Is it shown under this season? One with no known season is shown under both.
-  const inSeason = (x, id) => W.semOf(x) !== W.NONE && (!seasonOf(x) || seasonOf(x) === id);
 
   const at = x => x.day + '|' + x.start;
   const groupBy = (list, key) => { const m = new Map(); list.forEach(x => { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); }); return m; };
 
   // What is wrong with each hour: id → { banned: blocked time | null, clash, lecturer, missing }.
-  //   clash     the same room, hour and semester twice. Electives clash only when they can be
-  //             in the same season. "No room" is not a real room and never clashes.
-  //   lecturer  the same person twice in one hour, both surely in the same season.
+  //   clash     the same room, hour and study semester twice. "No room" is not a real room and never clashes.
+  //   lecturer  the same person twice in one hour.
   function issues(list = items()) {
     const out = new Map(), noRoom = App.resources.noRoomId();
     const cells = groupBy(list, at);
     list.forEach(x => {
-      const same = cells.get(at(x)).filter(y => y !== x), who = names(x.lecturer), season = seasonOf(x);
+      const same = cells.get(at(x)).filter(y => y !== x), who = names(x.lecturer);
       const r = {
         banned: W.blockedAt(x.day, x.start, x.c.type),
-        clash: x.resourceId !== noRoom && same.some(y => y.resourceId === x.resourceId && W.semOf(y) === W.semOf(x) && (W.semOf(x) !== W.ELECTIVE || C.sameSeason(x.courseCode, y.courseCode))),
-        lecturer: x.kind === 'booked' && !!season && same.some(y => y.kind === 'booked' && seasonOf(y) === season && names(y.lecturer).some(n => who.includes(n))),
+        clash: x.resourceId !== noRoom && same.some(y => y.resourceId === x.resourceId && W.semOf(y) === W.semOf(x)),
+        lecturer: x.kind === 'booked' && same.some(y => y.kind === 'booked' && names(y.lecturer).some(n => who.includes(n))),
         missing: x.kind === 'booked' && x.c.missing.length > 0
       };
       if (r.banned || r.clash || r.lecturer || r.missing) out.set(x.id, r);
@@ -74,17 +68,16 @@ App.scheduling = (() => {
     return out;
   }
 
-  // Credits per lecturer: each course counted once per group (winter / spring / electives).
+  // Credits per lecturer in the chosen year: each course counted once per season (winter / spring).
   // Lectures, labs and projects count; tutorials don't, so tutors are left out.
   const COUNTED = ['הרצאה', 'מעבדה', 'פרויקט'];
-  function credits() {
+  function credits(list = App.store.yearEvents()) {
     const all = {};
-    App.store.events().forEach(e => {
-      const name = lecturerOf(e), c = C.info(e), s = W.semOf(e);
+    list.forEach(e => {
+      const name = lecturerOf(e), c = C.info(e);
       if (!name || !COUNTED.includes(c.type)) return;
       const L = all[name] = all[name] || { name, groups: {} };
-      const g = s === W.ELECTIVE ? 'elective' : s === W.NONE ? 'none' : W.seasonOf(s).id;
-      (L.groups[g] = L.groups[g] || new Map()).set(c.code || c.name, +c.credits || 0);
+      (L.groups[e.season] = L.groups[e.season] || new Map()).set(c.code || c.name, +c.credits || 0);
     });
     return Object.values(all).map(L => {
       const groups = Object.fromEntries(Object.entries(L.groups).map(([k, m]) => [k, [...m.values()].reduce((a, b) => a + b, 0)]));
@@ -108,7 +101,7 @@ App.scheduling = (() => {
     const others = [...App.store.events(), ...App.store.requests().filter(r => r.status === 'pending')].filter(x => !skip.includes(x.id) && x.day === b.day);
     const noRoom = App.resources.noRoomId();
     for (const s of slots) {
-      const hit = b.resourceId !== noRoom && others.find(x => x.start === s.start && x.resourceId === b.resourceId && W.semOf(x) === W.semOf(b) && (W.semOf(b) !== W.ELECTIVE || C.sameSeason(b.courseCode, x.courseCode)));
+      const hit = b.resourceId !== noRoom && others.find(x => x.start === s.start && x.resourceId === b.resourceId && W.semOf(x) === W.semOf(b));
       if (hit) return { error: T.busy(label(hit)) };
     }
     const ctx = { ...App.rules.context(), events: others.filter(x => !x.status), requests: others.filter(x => x.status) };
@@ -126,5 +119,5 @@ App.scheduling = (() => {
     return m;
   }
 
-  return { items, issues, runs, runTime, lanes, credits, span, check, label, names, lecturerOf, roomName, seasonOf, inSeason, sessionCount };
+  return { items, issues, runs, runTime, lanes, credits, span, check, label, names, lecturerOf, roomName, sessionCount };
 })();

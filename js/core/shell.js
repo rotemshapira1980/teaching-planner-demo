@@ -26,15 +26,31 @@ App.shell = (() => {
   // Added from outside (planb/web/features.js):
   //   account(user) → [{ id, icon, label, run }]   lines in the account menu
   //   banner(user)  → { text, id, label, run }      a strip under the top bar, or null
-  const extra = { year: '', account: () => [], banner: () => null };
+  const extra = { account: () => [], banner: () => null };
   const extend = x => { Object.assign(extra, x); };
 
   // Written only when it changed, so an open menu or a focused link is left alone.
   function put(el, html) { if (el.drawn === html) return false; el.drawn = html; el.innerHTML = html; return true; }
 
+  // The year and semester (App.term): which one is on the screen, and whether it takes requests.
+  function termBox() {
+    const t = App.term, X = T.term, now = t.current(), boss = App.can('request.decide'), open = t.isOpen();
+    const waits = x => (boss ? App.store.allRequests().filter(r => r.status === 'pending' && t.is(r, x)).length : 0);
+    const cell = x => { const k = waits(x); return `<button type="button" data-term="${t.id(x)}" aria-pressed="${t.is(x, now)}" aria-label="${esc(t.name(x))}">${esc(t.seasonName(x.season))}${k ? ` <b class="n">${k}</b><span class="sr"> ${X.waiting}</span>` : ''}${t.gated() && t.isOpen(x) ? `<small>${X.open}</small>` : ''}</button>`; };
+    const toggle = (id, cls) => (boss && t.toggle ? `<button type="button" class="${cls}" id="${id}" data-term-toggle>${icon(open ? 'lock' : 'check')}${open ? X.close : X.openGo}</button>` : '');
+    return `<details class="menu" id="termmenu"><summary class="btn ghost" aria-label="${X.choose}: ${esc(t.name(now))}">${icon('calendar')}<b>${esc(t.name(now))}</b>${icon('down')}</summary>
+      <div class="menulist terms">${t.years().map(y => `<div class="yr" role="group" aria-label="${esc(X.year(t.longYear(y)))}"><span>${esc(t.hebrew(y))}<small>${esc(y.replace('-', '/'))}</small></span>${App.config.seasons.map(s => cell({ year: y, season: s.id })).join('')}</div>`).join('')}${toggle('term-toggle-m', 'only-small')}</div></details>
+      ${t.gated() ? `<span class="chip only-big${open ? ' approved' : ''}">${open ? X.isOpen : X.isShut}</span>` : ''}${toggle('term-toggle', 'ghost compact only-big')}`;
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-term],[data-term-toggle]');
+    if (!b) return;
+    if (b.dataset.term) { App.term.set({ year: b.dataset.term.slice(0, 7), season: b.dataset.term.slice(8) }); const s = $('term').querySelector('summary'); if (s) s.focus(); } else App.term.toggle();
+  });
+
   function frame(user) {
     document.body.classList.toggle('in', !!user);
-    $('year').textContent = user ? extra.year : '';
+    put($('term'), user ? termBox() : '');
     put($('nav'), !user ? '' : App.features.all().filter(f => inNav(f, user)).map(f => {
       const n = f.badge ? f.badge(user) : 0;
       return `<a href="#${f.route}" data-nav="${f.route}"${current === f ? ' aria-current="page"' : ''} title="${esc(titleOf(f, user))}">${icon(f.icon || 'list')}<span>${esc(titleOf(f, user))}</span>${n ? `<b class="n">${n}</b>` : ''}</a>`;
@@ -90,6 +106,14 @@ App.shell = (() => {
     to.focus({ preventScroll: true });
     if (sel) try { to.setSelectionRange(...sel); } catch (e) { /* not a text field */ }
   }
+
+  // The year or semester changed: everything on the screen belongs to another one.
+  function redraw() {
+    if (!App.auth.user() || !current) return;
+    frame(App.auth.user());
+    refresh();
+  }
+  App.bus.on('term', () => { $('toast').classList.remove('show'); redraw(); });
 
   // ---- messages ----
   // action: { label, run } adds a button, for example "undo".
@@ -152,5 +176,5 @@ App.shell = (() => {
   }
   App.bus.on('data', update);
 
-  return { render, refresh, update, extend, toast, start, current: () => current, theme: () => look.theme || 'light', setTheme: theme => { setLook({ theme }); frame(App.auth.user()); } };
+  return { render, refresh, redraw, update, extend, toast, start, current: () => current, theme: () => look.theme || 'light', setTheme: theme => { setLook({ theme }); frame(App.auth.user()); } };
 })();

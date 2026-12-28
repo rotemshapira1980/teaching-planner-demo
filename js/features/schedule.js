@@ -1,4 +1,4 @@
-// Page: the fixed weekly schedule. A season (winter / spring), a semester or all of them, and
+// Page: the fixed weekly schedule of the chosen year and season (App.term). A study semester or all of them, and
 // filters. Shown as a table of days and hours, or as a list; phones get one day as a list.
 // Managers add, edit, move and delete; others with permission ask for a free hour. A booking
 // opens its details first. The logic is in App.scheduling, the changes go through App.actions.
@@ -15,14 +15,11 @@
   const when = (day, slots) => `${W.dayName(day)} ${slots[0].start}–${slots[slots.length - 1].end}`;
 
   // ---- where the page opens ----
-  // The season now being taught (October to February: winter), if it has bookings.
-  const seasonNow = () => (((new Date().getMonth() + 4) % 12) < 6 ? 'winter' : 'spring');
+  // st.season: the season this was already done for. App.term.set clears it.
   function setUp(st, user) {
-    if (st.season) return;
-    const evs = App.store.events(), has = id => evs.some(e => W.semesters().includes(W.semOf(e)) && S.seasonOf(e) === id);
-    const now = seasonNow(), other = cfg.seasons.find(s => s.id !== now).id;
-    const season = !has(now) && has(other) ? other : now;
-    if (!evs.length) return void Object.assign(st, { semester: 'all', view: st.view || 'grid', seasonGuess: season });
+    const evs = App.store.events(), season = App.term.current().season;
+    if (st.season === season) return;
+    if (!evs.length) return void Object.assign(st, { semester: 'all', view: st.view || 'grid' });
     st.season = season;
     st.view = st.view || 'grid';
     const own = user.lecturer && !user.roles.includes('manager');
@@ -49,8 +46,7 @@
   // ---- details of a booking or a waiting request ----
   function details(run, issues, ctx) {
     const x = run.items[0], c = x.c, f = flags(run, issues), edit = App.can('schedule.edit') && x.kind === 'booked';
-    const why = [f.banned && [T.whyBanned(f.banned.label), 'bad'], f.clash && [T.whyClash, 'bad'], f.lecturer && [T.whyLect, 'warn'], f.missing && [T.missing([...new Set(run.items.flatMap(i => i.c.missing))].join(', ')), 'warn'],
-      W.semOf(x) === W.ELECTIVE && !C.offered(x.courseCode) && [T.noSeason, '']].filter(Boolean);
+    const why = [f.banned && [T.whyBanned(f.banned.label), 'bad'], f.clash && [T.whyClash, 'bad'], f.lecturer && [T.whyLect, 'warn'], f.missing && [T.missing([...new Set(run.items.flatMap(i => i.c.missing))].join(', ')), 'warn']].filter(Boolean);
     const d = ui.dialog({ title: c.name || T.noName, sub: x.kind === 'pending' ? T.reqDetails : T.details, side: true,
       body: `${x.kind === 'pending' ? `<div>${ui.chip('pending')}</div>` : ''}${why.map(([t, k]) => `<div class="note ${k}">${icon('warn')}<p>${esc(t)}</p></div>`).join('')}
         <dl class="facts"><dt>${K.courseNo}</dt><dd>${ltr(c.code || K.none)}</dd><dt>${K.time}</dt><dd>${esc(W.dayName(run.day))} ${ltr(S.runTime(run))}</dd><dt>${K.type}</dt><dd>${esc(c.type || K.none)}</dd>
@@ -81,11 +77,11 @@
     if (pre.courseCode && !courses.some(c => c.code === pre.courseCode)) courses.push({ code: pre.courseCode, name: pre.courseName || T.noName, credits: pre.credits ?? null });
     const room = ev ? ev.resourceId : (pre.room && (cfg.resources.find(r => r.name === pre.room || r.id === pre.room) || {}).id) || App.resources.noRoomId();
     const opts = (list, value) => list.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(t)}</option>`).join('');
-    const sem = ev ? W.semOf(ev) : pre.semester !== undefined && pre.semester !== '' ? W.norm(pre.semester) : typeof st.semester === 'number' ? st.semester : cfg.seasons.find(s => s.id === (st.season || seasonNow())).semesters[0];
+    const sem = ev ? W.semOf(ev) : pre.semester !== undefined && pre.semester !== '' ? W.norm(pre.semester) : typeof st.semester === 'number' ? st.semester : cfg.seasons.find(s => s.id === App.term.current().season).semesters[0];
     const day = days.includes(pre.day) ? pre.day : days[0], at = (W.slotOf(pre.start) || slots[0]).i;
     const people = [...new Set(App.store.events().map(e => e.lecturer).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'he'));
     let code = pre.courseCode || '', agreed = '';
-    const d = ui.dialog({ title: ev ? T.editTitle : T.newTitle, sub: pre.unplacedId ? T.fromFile : T.every, wide: true,
+    const d = ui.dialog({ title: ev ? T.editTitle : T.newTitle, sub: `${esc(App.t.term.head(App.term.name()))}. ${pre.unplacedId ? T.fromFile : T.every}`, wide: true,
       body: `<form id="ed" class="fields" autocomplete="off" novalidate>
         <div class="field"><label for="ed-course">${K.course}</label><div id="ed-pick"></div><p class="ferr" id="ed-course-err" hidden></p></div>
         <div class="two">${ui.field('ed-type', K.type, `<select id="ed-type">${opts(cfg.sessionTypes.map(t => [t, t]), pre.type)}</select>`)}
@@ -94,24 +90,19 @@
           ${ui.field('ed-slot', T.from, `<select id="ed-slot">${opts(slots.map(s => [s.i, s.start]), at)}</select>`)}
           ${ui.field('ed-len', T.len, `<select id="ed-len">${opts([1, 2, 3, 4, 5, 6].map(n => [n, n]), run ? run.length : 1)}</select>`)}</div>
         <div class="two">${ui.field('ed-sem', K.semester, `<select id="ed-sem">${opts([...W.allSemesters(), W.NONE].map(n => [n, W.semName(n)]), sem)}</select>`)}
-          ${ui.field('ed-res', K.room, `<select id="ed-res">${opts(cfg.resources.map(r => [r.id, r.name]), room)}</select>`)}
-          <div id="ed-offer-row">${ui.field('ed-offer', T.offer, `<select id="ed-offer">${opts([['', T.offerNone], ...cfg.seasons.map(s => [s.id, s.name])], C.offered(code))}</select>`)}</div></div>
+          ${ui.field('ed-res', K.room, `<select id="ed-res">${opts(cfg.resources.map(r => [r.id, r.name]), room)}</select>`)}</div>
         <div id="ed-msg" role="alert"></div></form>`,
       foot: `<button type="button" class="ghost" data-close>${K.cancel}</button><button type="submit" form="ed" id="ed-save">${K.save}</button>` });
     const $ = d.$, val = id => $('#' + id).value;
     const message = (text, kind = 'bad') => { $('#ed-msg').innerHTML = text ? `<div class="note ${kind}">${icon('warn')}<p>${esc(text)}</p></div>` : ''; if (text) $('#ed-msg').scrollIntoView({ block: 'nearest' }); };
-    const offerRow = () => { $('#ed-offer-row').hidden = +val('ed-sem') !== W.ELECTIVE; };
     const pick = ui.picker($('#ed-pick'), { id: 'ed-course', courses, value: code, onPick: c => {
       code = c.code; ui.fieldError(d.el, 'ed-course', '');
-      $('#ed-offer').value = C.offered(code);
       if (!ev) $('#ed-sem').value = App.catalog.semesterOf(code);
-      offerRow(); changed();
+      changed();
     } });
     // A change after a warning needs a new look.
     const changed = () => { agreed = ''; message(''); $('#ed-save').textContent = K.save; };
     $('#ed').addEventListener('input', changed);
-    $('#ed-sem').addEventListener('change', offerRow);
-    offerRow();
     (ev ? $('#ed-type') : pick).focus();
 
     $('#ed').onsubmit = e => {
@@ -125,7 +116,6 @@
       const old = run || [], { error, warning } = S.check(b, old.map(x => x.id));
       if (error) return message(error);
       if (warning && agreed !== warning) { message(T.lectBusy(warning), 'warn'); agreed = warning; $('#ed-save').textContent = T.anyway; return; }
-      if (b.semester === W.ELECTIVE && val('ed-offer') !== C.offered(c.code)) App.actions.saveCourse({ code: c.code, name: c.name, credits: c.credits, offered: val('ed-offer') });
       // One booking per slot: the session's bookings stay in order; hours are added or dropped at the end.
       const span = S.span(b.first, b.len), patches = {}, add = [];
       let group = ev && (ev.group || ev.id);
@@ -144,11 +134,13 @@
   // ---- bookings from a CSV file: what is in it first, then replace ----
   async function importFile(file, ctx) {
     const p = App.csv.parse(await file.text());
+    // The shared file itself holds several semesters: only the chosen one's rows are taken.
+    if (p.terms.length > 1) p.events = p.events.filter(e => App.term.is(e));
     if (!p.events.length) return ctx.toast(p.errors[0] || T.imNone);
     const fresh = p.courses.filter(c => !C.find(c.code)).length;
     const list = (title, items) => (items.length ? `<div class="note warn">${icon('warn')}<div><b>${esc(title)}</b><ul class="preview">${items.slice(0, 50).map(x => `<li>${esc(x)}</li>`).join('')}</ul></div></div>` : '');
     const ok = await ui.confirm({ title: T.imTitle, ok: T.imGo, danger: ctx.store.events().length > 0,
-      html: `<p>${esc(T.imCount(p.events.length, ctx.store.events().length))}</p>${fresh ? `<p>${esc(T.imCourses(fresh))}</p>` : ''}${p.added.length ? `<p>${esc(T.imRooms(p.added.join(', ')))}</p>` : ''}${list(T.imSkipped(p.errors.length), p.errors)}${list(T.imWarn(p.warnings.length), p.warnings)}` });
+      html: `<p><b>${esc(App.t.term.head(App.term.name()))}</b></p><p>${esc(T.imCount(p.events.length, ctx.store.events().length))}</p>${fresh ? `<p>${esc(T.imCourses(fresh))}</p>` : ''}${p.added.length ? `<p>${esc(T.imRooms(p.added.join(', ')))}</p>` : ''}${list(T.imSkipped(p.errors.length), p.errors)}${list(T.imWarn(p.warnings.length), p.warnings)}` });
     if (!ok) return;
     if (p.courses.length) ctx.store.upsertCourses(p.courses, { onlyNew: true });
     ctx.store.setUnplaced(p.skipped);
@@ -243,14 +235,16 @@
     render(el, ctx) {
       const st = ctx.state, f = st.f, user = ctx.user;
       setUp(st, user);
-      const edit = App.can('schedule.edit'), ask = !edit && App.can('request.create');
-      const season = cfg.seasons.find(s => s.id === (st.season || st.seasonGuess)) || cfg.seasons[0];
+      const edit = App.can('schedule.edit'), asks = !edit && App.can('request.create'), ask = asks && App.term.canSend();
+      const season = cfg.seasons.find(s => s.id === App.term.current().season);
       const all = S.items(), issues = S.issues(all);
       const noneCount = all.filter(x => W.semOf(x) === W.NONE).length;
       if (st.semester === W.NONE && !noneCount) st.semester = 'all';
+      // Courses of the other season's study semesters that are given in this one too.
+      const guests = W.semesters().filter(n => !season.semesters.includes(n) && all.some(x => W.semOf(x) === n));
 
-      // What is shown: the season, then the semester, then the filters.
-      const here = all.filter(x => (st.semester === W.NONE ? W.semOf(x) === W.NONE : S.inSeason(x, season.id)));
+      // What is shown: the study semester, then the filters.
+      const here = all.filter(x => (st.semester === W.NONE) === (W.semOf(x) === W.NONE));
       const inType = x => !f.type || (f.type === 'tutlab' ? ['תרגול', 'מעבדה'].includes(x.c.type) : x.c.type === f.type);
       const KINDS = ['banned', 'clash', 'lecturer', 'missing'];
       const problem = Object.fromEntries(KINDS.map(k => [k, here.filter(x => issues.get(x.id) && issues.get(x.id)[k]).length]));
@@ -264,7 +258,7 @@
       const rooms = cfg.resources.filter(r => all.some(x => x.resourceId === r.id));
       const small = phone.matches, days = W.days(), today = new Date().getDay();
       if (!days.includes(st.day)) st.day = days.includes(today) ? today : days[0];
-      const credit = f.lecturer && S.credits().find(x => x.name === f.lecturer);
+      const credit = f.lecturer && S.credits(ctx.store.events()).find(x => x.name === f.lecturer);
       const opt = (list, v) => list.map(([a, t]) => `<option value="${esc(a)}"${a === (v || '') ? ' selected' : ''}>${esc(t)}</option>`).join('');
       const on = ['lecturer', 'course', 'type', 'room', 'issue'].filter(k => f[k]).length;
       const mine = user.lecturer && people.includes(user.lecturer);
@@ -275,10 +269,10 @@
         ...(edit ? [`<button type="button" id="undo"${ctx.store.canUndo() ? '' : ' disabled'}>${icon('undo')}${K.undo}</button>`] : []),
         `<button type="button" id="print">${icon('print')}${T.print}</button>`];
       el.innerHTML = `
-        ${ui.page({ title: T.title, sub: T.sub, actions: `${edit ? `<button type="button" id="new">${icon('plus')}${T.add}</button>` : ask ? `<button type="button" id="new">${icon('plus')}${T.request}</button>` : ''}${ui.menu(K.more, more)}${edit ? '<input id="csv-in" type="file" accept=".csv,text/csv" class="sr" tabindex="-1">' : ''}` })}
+        ${ui.page({ title: T.title, sub: `${esc(App.t.term.head(App.term.name()))}. ${asks && !ask ? App.t.term.lookOnly : T.sub}`, actions: `${edit ? `<button type="button" id="new">${icon('plus')}${T.add}</button>` : ask ? `<button type="button" id="new">${icon('plus')}${T.request}</button>` : ''}${ui.menu(K.more, more)}${edit ? '<input id="csv-in" type="file" accept=".csv,text/csv" class="sr" tabindex="-1">' : ''}` })}
         <div class="bar sems">
           ${ui.seg('season', cfg.seasons.map(s => [s.id, T.seasonName(s.name)]), season.id, T.season)}
-          ${ui.seg('sem', [['all', T.allSem], ...season.semesters.map(n => [n, T.semN(n)]), [W.ELECTIVE, W.electiveName], ...(noneCount ? [[W.NONE, W.noneName, noneCount]] : [])], st.semester, T.sem)}
+          ${ui.seg('sem', [['all', T.allSem], ...[...season.semesters, ...guests].map(n => [n, T.semN(n)]), [W.ELECTIVE, W.electiveName], ...(noneCount ? [[W.NONE, W.noneName, noneCount]] : [])], st.semester, T.sem)}
           ${App.features.find('exams') ? `<button type="button" class="ghost compact" id="to-exams">${icon('exam')}${T.exams}</button>` : ''}
           ${mine ? `<span class="end">${ui.seg('mine', [['1', T.mine], ['', T.whole]], f.lecturer === user.lecturer ? '1' : '', T.view)}</span>` : ''}
         </div>
@@ -301,10 +295,11 @@
 
       const $ = s => el.querySelector(s), each = (s, fn) => el.querySelectorAll(s).forEach(fn);
       each('[data-season]', b => { b.onclick = () => {
-        const was = season.semesters.indexOf(st.semester);
-        st.season = b.dataset.season;
-        if (was >= 0) st.semester = cfg.seasons.find(s => s.id === st.season).semesters[was];      // semester 3 ↔ 4
-        if (st.semester === W.NONE) st.semester = 'all';
+        const was = season.semesters.indexOf(st.semester), keep = { ...f, issue: '' }, sem = st.semester, id = b.dataset.season;
+        if (id === season.id) return;
+        App.term.set({ season: id });
+        // The same filters in the other season, and semester 3 ↔ 4.
+        Object.assign(st, { season: id, f: keep, semester: was >= 0 ? cfg.seasons.find(s => s.id === id).semesters[was] : sem === W.ELECTIVE ? sem : 'all' });
         redraw();
       }; });
       each('[data-sem]', b => { b.onclick = () => { st.season = season.id; st.semester = b.dataset.sem === 'all' ? 'all' : +b.dataset.sem; f.issue = ''; redraw(); }; });
@@ -319,7 +314,7 @@
       if (!f.course) $('#f-course').placeholder = T.allCourses;
       if ($('#f-clear')) $('#f-clear').onclick = () => { st.f = {}; redraw(); };
       $('#fbox').ontoggle = e => { if (small) st.fOpen = e.target.open; };
-      if ($('#to-exams')) $('#to-exams').onclick = () => { st.ex = { season: season.id }; ctx.go('exams'); };
+      if ($('#to-exams')) $('#to-exams').onclick = () => { st.ex = null; ctx.go('exams'); };
       if ($('#unplaced')) $('#unplaced').ontoggle = e => { st.unOpen = e.target.open; };
       each('[data-place]', b => { b.onclick = () => { const u = ctx.store.unplaced().find(x => x.id === b.dataset.place); if (u) editor(null, { ...u, unplacedId: u.id, semester: u.semester || App.catalog.semesterOf(u.courseCode) }, ctx); }; });
       each('[data-skip]', b => { b.onclick = () => ctx.store.dropUnplaced(b.dataset.skip); });
@@ -331,7 +326,7 @@
       };
       if ($('#new')) $('#new').onclick = () => (edit ? start({ day: st.day }) : ctx.go('request'));
       if ($('#undo')) $('#undo').onclick = App.actions.undo;
-      if ($('#csv-out')) $('#csv-out').onclick = () => ui.downloadCsv('events.csv', App.csv.stringify(ctx.store.events()));
+      if ($('#csv-out')) $('#csv-out').onclick = () => ui.downloadCsv(`events-${App.term.id(App.term.current())}.csv`, App.csv.stringify(ctx.store.events()));
       if ($('#csv-in')) $('#csv-in').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (file) importFile(file, ctx); };
       $('#print').onclick = () => window.print();
       each('.blk', b => { b.onclick = () => { if (!st.justDragged) details(byIds.get(b.dataset.ids), issues, ctx); }; });

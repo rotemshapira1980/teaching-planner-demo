@@ -4,11 +4,6 @@
 App.planbConfig = {
   appName: 'מתכנן מערכת שעות',
 
-  // The academic year lecturers fill in on the "תכנון הוראה שנתי" page (plan.js).
-  // Change both lines once a year; the plans of earlier years stay in plans.csv.
-  planYear: '2027-28',
-  planYearName: 'תשפ"ח (2027/28)',
-
   // How people sign in:
   //   'keys'       lecturers type their key from users.csv (their full name without
   //                spaces); the admin signs in with a username and password kept as

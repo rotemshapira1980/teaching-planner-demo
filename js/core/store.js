@@ -50,6 +50,7 @@ App.store = (() => {
     db.outbox = db.outbox || [];
     // Courses from an imported file that are not in the week yet (see App.csv parse → skipped).
     db.unplaced = db.unplaced || [];
+    [db.events, db.requests, db.unplaced].forEach(l => l.forEach(App.term.stamp));
     // Bookings saved before sessions had a group get one (App.week.assignGroups).
     App.week.assignGroups(db.events);
     persist();
@@ -60,12 +61,23 @@ App.store = (() => {
   // A local change to events: saved here, then pushed to the CSV file by App.sync.
   function eventsChanged(ids) { save(); App.bus.emit('events-changed', ids); }
 
-  // Undo keeps snapshots of the bookings before each change made on the schedule.
+  // The chosen term (App.term): what the pages see and what a new row belongs to.
+  const here = list => { const t = App.term.current(); return list.filter(x => App.term.is(x, t)); };
+  const others = list => { const t = App.term.current(); return list.filter(x => !App.term.is(x, t)); };
+  const own = x => (x.year && x.season ? x : Object.assign(x, { year: App.term.current().year, season: App.term.current().season }));
+
+  // Undo keeps snapshots of the term's bookings before each change made on the schedule.
+  // Each term has its own, so undoing never changes a semester that is not on the screen.
   const undo = [];
-  const snap = () => { undo.push(JSON.stringify(load().events)); if (undo.length > 50) undo.shift(); };
+  const snap = () => { undo.push({ term: App.term.id(App.term.current()), list: JSON.stringify(here(load().events)) }); if (undo.length > 50) undo.shift(); };
+  const lastUndo = () => { const t = App.term.id(App.term.current()); return undo.map(u => u.term).lastIndexOf(t); };
 
   return {
-    events: () => load().events,
+    events: () => here(load().events),
+    yearEvents: () => { const y = App.term.year(); return load().events.filter(e => e.year === y); },
+    // Every term: the whole file, for saving and syncing it.
+    allEvents: () => load().events,
+    allRequests: () => load().requests,
     courses: () => load().courses,
     // Add courses, or update ones with the same number. `onlyNew` keeps the
     // catalog's entry when a course is already there (used for bookings files).
@@ -87,10 +99,10 @@ App.store = (() => {
       return { added, updated };
     },
     removeCourse(code) { db.courses = load().courses.filter(c => c.code !== code); save(); },
-    requests: () => load().requests,
+    requests: () => here(load().requests),
     outbox: () => load().outbox,
     ruleState: () => load().ruleState,
-    addEvent(e, { record = true } = {}) { if (record) snap(); if (!e.group) e.group = e.id; load().events.push(e); eventsChanged([e.id]); },
+    addEvent(e, { record = true } = {}) { if (record) snap(); if (!e.group) e.group = e.id; load().events.push(own(e)); eventsChanged([e.id]); },
     updateEvent(id, patch) {
       const e = load().events.find(x => x.id === id);
       if (!e) return null;
@@ -112,27 +124,37 @@ App.store = (() => {
       snap();
       load().events.forEach(e => { if (patches[e.id]) Object.assign(e, patches[e.id]); });
       if (remove.length) db.events = db.events.filter(e => !remove.includes(e.id));
-      db.events.push(...add);
+      db.events.push(...add.map(own));
       eventsChanged(ids);
     },
-    canUndo: () => undo.length > 0,
+    canUndo: () => lastUndo() >= 0,
     undo() {
-      const s = undo.pop();
-      if (!s) return false;
-      const prev = JSON.parse(s);
-      const ids = new Set([...load().events, ...prev].map(e => e.id));
-      db.events = prev;
+      const i = lastUndo();
+      if (i < 0) return false;
+      const prev = JSON.parse(undo.splice(i, 1)[0].list);
+      const ids = new Set([...here(load().events), ...prev].map(e => e.id));
+      db.events = [...others(db.events), ...prev];
       eventsChanged([...ids]);
       return true;
     },
     // Events read from the CSV file replace the local list (no push back).
-    replaceEvents(list) { App.week.assignGroups(list); load().events = list; save(); },
-    unplaced: () => load().unplaced,
-    setUnplaced(list) { load().unplaced = list; save(); },
-    dropUnplaced(id) { db.unplaced = load().unplaced.filter(u => u.id !== id); save(); },
-    // Events imported by the person replace the list and are pushed to the file.
-    importEvents(list) { snap(); const ids = new Set([...load().events, ...list].map(e => e.id)); db.events = list; eventsChanged([...ids]); },
-    addRequest(r) { load().requests.push(r); save(); },
+    replaceEvents(list) { list.forEach(App.term.stamp); App.week.assignGroups(list); load().events = list; save(); },
+    unplaced: () => here(load().unplaced),
+    setUnplaced(list) { const t = App.term.current(); db.unplaced = [...others(load().unplaced), ...list.map(u => ({ ...u, year: t.year, season: t.season }))]; save(); },
+    dropUnplaced(id) { const t = App.term.current(); db.unplaced = load().unplaced.filter(u => u.id !== id || !App.term.is(u, t)); save(); },
+    // Events imported by the person replace the chosen term's and are pushed to the file.
+    // An id that another term already uses (a schedule copied from it) gets a new one.
+    importEvents(list) {
+      snap();
+      const t = App.term.current(), keep = others(load().events), taken = new Set(keep.map(e => e.id));
+      const mine = list.map(e => ({ ...e, id: taken.has(e.id) ? App.util.uid('ev') : e.id, year: t.year, season: t.season }));
+      const ids = new Set([...here(db.events), ...mine].map(e => e.id));
+      db.events = [...keep, ...mine];
+      eventsChanged([...ids]);
+    },
+    // Requests read from the shared file replace the whole list.
+    replaceRequests(list) { load().requests = list.map(App.term.stamp); save(); },
+    addRequest(r) { load().requests.push(own(r)); save(); },
     updateRequest(id, patch) { const r = load().requests.find(x => x.id === id); if (r) Object.assign(r, patch); save(); return r; },
     sendMail(m) { load().outbox.unshift({ id: App.util.uid('mail'), at: new Date().toISOString(), ...m }); save(); },
     setRule(id, on) { load().ruleState[id] = on; save(); },

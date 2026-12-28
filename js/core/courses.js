@@ -71,10 +71,6 @@ App.courses = (() => {
     return s ? s.id : '';
   }
   const offered = code => { const c = find(code); return (c && c.offered) || ''; };
-  // An unmarked course shows in every season.
-  const offeredIn = (code, seasonId) => { const o = offered(code); return !o || o === seasonId; };
-  // Two courses can meet in the same season unless they are marked for different ones.
-  const sameSeason = (a, b) => { const x = offered(a), y = offered(b); return !x || !y || x === y; };
 
-  return { normCode, validCode, normCredits, fmtCredits, normType, validType, requestType, needsLecturer, find, info, normOffered, offered, offeredIn, sameSeason };
+  return { normCode, validCode, normCredits, fmtCredits, normType, validType, requestType, needsLecturer, find, info, normOffered, offered };
 })();

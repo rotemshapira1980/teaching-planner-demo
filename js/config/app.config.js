@@ -23,6 +23,10 @@ App.config = {
     { id: 'spring', name: 'אביב', semesters: [2, 4, 6] }
   ],
 
+  // Bookings and requests saved before each had its own year and semester belong to this one
+  // (js/core/term.js). A numbered semester keeps its own season.
+  firstTerm: { year: '2026-27', season: 'spring' },
+
   // Time slots, [start, end] in 24-hour HH:MM. Each slot is one booking.
   // Edit freely: add, remove or change slots (e.g. a longer lunch break).
   slots: [

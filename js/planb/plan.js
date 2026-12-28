@@ -4,14 +4,14 @@
 //
 // Only users whose role in users.csv is lecturer get the form (the GitHub job checks
 // it again). Saved in plans.csv: one row per lecturer, year, season and course; sending
-// replaces that lecturer's rows of the year. The admin approves or rejects each course
+// replaces that lecturer's rows of the year, in the semesters open for requests (terms.js). The admin approves or rejects each course
 // (`status`: empty = waiting); a course sent again unchanged keeps its answer.
 //   online  the GitHub job saves it (actions `plan`, `plan-decide`) and data/plans.json is republished
 //   local   api/plans.csv, the file in the data folder (planb/run.py)
 (() => {
   const { esc } = App.util;
-  const P = App.planbConfig, C = App.courses;
-  const { csvRows, cell, local, soon } = App.planb;
+  const P = App.planbConfig, C = App.courses, year = () => App.term.year();     // the year chosen at the top
+  const { csvRows, cell, local, soon, editCsv } = App.planb;
   const ui = App.ui, { icon, ltr } = ui, T = App.t.plan, K = App.t.common;
   const seasons = App.config.seasons;
   const COLS = ['id', 'year', 'season', 'lecturer', 'courseCode', 'courseName', 'credits', 'userId', 'updatedAt', 'status', 'decidedAt'];
@@ -31,7 +31,9 @@
     const [head, ...rows] = csvRows(text);
     return head ? rows.map(r => fromFile(Object.fromEntries(head.map((h, i) => [h.trim(), r[i] ?? ''])))).filter(r => r.id) : [];
   }
-  const mine = (r, u) => r.userId === u.id && r.year === P.planYear;
+  const mine = (r, u) => r.userId === u.id && r.year === year();
+  const isOpen = season => App.term.isOpen({ year: year(), season });
+  App.term.addYears(() => plans.map(r => r.year).filter(App.term.normYear));
   const text = list => list.map(r => [r.season, r.courseCode, r.courseName, r.credits ?? ''].join('|')).sort().join('\n');
 
   // Sent from here and not published yet: shown on top of the published file (up to 10 minutes).
@@ -84,27 +86,21 @@
   // ---- choices not sent yet: kept in this tab, for this user, until sent or signed out ----
   const DRAFT = 'demo.draft';
   function draftOf(u) {
-    try { const d = JSON.parse(sessionStorage.getItem(DRAFT)); return d && d.userId === u.id && d.year === P.planYear ? d.rows : null; } catch (e) { return null; }
+    return drafts(u)[year()] || null;
+  }
+  function drafts(u) {                             // year → rows
+    try { const d = JSON.parse(sessionStorage.getItem(DRAFT)); return (d && d.userId === u.id && d.years) || {}; } catch (e) { return {}; }
   }
   function setDraft(u, rows) {
-    if (rows) sessionStorage.setItem(DRAFT, JSON.stringify({ userId: u.id, year: P.planYear, rows })); else sessionStorage.removeItem(DRAFT);
+    const years = { ...drafts(u), [year()]: rows || undefined };
+    if (Object.values(years).some(Boolean)) sessionStorage.setItem(DRAFT, JSON.stringify({ userId: u.id, years })); else sessionStorage.removeItem(DRAFT);
   }
 
-  // The local file: read it, change it (list → new list), write; again if it changed meanwhile.
+  // The local file: `update` turns the list in it into the new list.
   async function saveLocal(update) {
-    for (let i = 0; i < 4; i++) {
-      const r = await fetch('api/plans.csv', { cache: 'no-store' });
-      if (!r.ok && r.status !== 404) throw new Error('HTTP ' + r.status);
-      const list = r.ok ? fromCsv(await r.text()) : [];
-      const tag = r.ok ? r.headers.get('ETag') : null;
-      const next = update(list);
-      const w = await fetch('api/plans.csv', { method: 'PUT', body: toCsv(next),
-        headers: { 'Content-Type': 'text/csv; charset=utf-8', ...(tag ? { 'If-Match': tag } : {}) } });
-      if (w.ok) { plans = next; return; }
-      if (w.status === 423) throw new Error(T.locked);
-      if (w.status !== 409) throw new Error('HTTP ' + w.status);
-    }
-    throw new Error(T.busy);
+    let next = plans;
+    await editCsv('api/plans.csv', text => toCsv(next = update(fromCsv(text))));
+    plans = next;
   }
 
   const same = (r, c) => text([r]) === text([c]);
@@ -115,12 +111,15 @@
       const old = plans.find(r => mine(r, u) && same(r, c));
       return { status: old ? old.status : '', decidedAt: old ? old.decidedAt : '' };
     };
-    const rows = chosen.map(c => ({ id: `pl-${u.id.slice(0, 12)}-${P.planYear}-${c.season}-${c.courseCode}`, year: P.planYear, season: c.season,
+    // Only the semesters open for requests; what was sent for a closed one stays as it is.
+    const y = year(), open = seasons.map(s => s.id).filter(isOpen), send = chosen.filter(c => open.includes(c.season));
+    const old = r => r.userId === u.id && r.year === y && open.includes(r.season);
+    const rows = send.map(c => ({ id: `pl-${u.id.slice(0, 12)}-${y}-${c.season}-${c.courseCode}`, year: y, season: c.season,
       lecturer: u.lecturer || u.name, courseCode: c.courseCode, courseName: c.courseName, credits: c.credits, userId: u.id, updatedAt: at, ...answer(c) }));
-    if (local.on) return saveLocal(list => [...list.filter(x => !mine(x, u)), ...rows]);
-    await App.planb.send('plan', { year: P.planYear, rows: chosen.map(({ season, courseCode, courseName, credits }) => ({ season, courseCode, courseName, credits })) });
-    sessionStorage.setItem(SENT, JSON.stringify({ userId: u.id, year: P.planYear, rows, at: Date.now() }));
-    plans = [...plans.filter(x => !mine(x, u)), ...rows];
+    if (local.on) return saveLocal(list => [...list.filter(x => !old(x)), ...rows]);
+    await App.planb.send('plan', { year: y, rows: send.map(({ season, courseCode, courseName, credits }) => ({ season, courseCode, courseName, credits })) });
+    plans = [...plans.filter(x => !old(x)), ...rows];
+    sessionStorage.setItem(SENT, JSON.stringify({ userId: u.id, year: y, rows: plans.filter(r => r.userId === u.id && r.year === y), at: Date.now() }));
   }
 
   // The admin's answer to one course: 'approved', 'rejected', or '' to wait again.
@@ -142,33 +141,34 @@
       if (App.can('plan.decide')) overview(el, ctx); else form(el, ctx);
     }
   });
-  const thisYear = () => plans.filter(r => r.year === P.planYear);
+  const thisYear = () => plans.filter(r => r.year === year());
 
   // ---- lecturers ----
   function form(el, ctx) {
     const u = ctx.user, saved = plans.filter(r => mine(r, u)), draft = draftOf(u), dirty = !!draft;
-    const chosen = (draft || saved).map(r => ({ season: r.season, courseCode: r.courseCode, courseName: r.courseName, credits: r.credits }));
+    const some = seasons.some(s => isOpen(s.id));                      // a closed semester shows what was sent and nothing else
+    const chosen = (draft ? [...draft.filter(r => isOpen(r.season)), ...saved.filter(r => !isOpen(r.season))] : saved).map(r => ({ season: r.season, courseCode: r.courseCode, courseName: r.courseName, credits: r.credits }));
     const typed = ctx.state.planOther = ctx.state.planOther || {};     // season → a course typed by hand, not added yet
     const blanks = ctx.state.planRows = ctx.state.planRows || {};      // season → empty course rows opened with the button
     const inSeason = s => chosen.filter(c => c.season === s).length;
     const rowsOf = s => Math.max(blanks[s] || 0, inSeason(s) ? 0 : 1);
     const rowId = (s, i) => `pl-${s}${i ? '-' + (i + 1) : ''}`;        // pl-winter, pl-winter-2, …
     const courses = App.catalog.courses();
-    el.innerHTML = `${ui.page({ title: T.title, sub: `${esc(T.year(P.planYearName))}. ${T.sub}` })}
+    el.innerHTML = `${ui.page({ title: T.title, sub: `${esc(T.year(App.term.longYear(year())))}. ${T.sub}` })}
       <div class="seasons">${seasons.map(s => {
-        const list = chosen.filter(c => c.season === s.id), o = typed[s.id], id = 'pl-' + s.id;
+        const list = chosen.filter(c => c.season === s.id), o = typed[s.id], id = 'pl-' + s.id, on = isOpen(s.id);
         return `<section class="panel" data-season="${s.id}"><div class="phead"><h2>${esc(T.season(s.name))}</h2><span class="muted small">${list.length ? T.total(list.length, sum(list)) : ''}</span></div>
           ${list.length ? `<ul class="picked">${list.map((c, n) => { const r = saved.find(x => same(x, c)); return `<li><div><small class="muted">${T.nth(n + 1)}</small><b>${esc(c.courseName)}</b><small class="muted">${ltr(c.courseCode)} · ${esc(C.fmtCredits(c.credits))} ${K.credits}</small></div>
-            ${r ? chip(r) : `<span class="chip">${T.fresh}</span>`}<button type="button" class="iconbtn" data-del="${esc(c.courseCode)}" aria-label="${T.remove}: ${esc(c.courseName)}" title="${T.remove}">${icon('trash')}</button></li>`; }).join('')}</ul>` : ''}
-          ${Array.from({ length: rowsOf(s.id) }, (_, i) => { const row = rowId(s.id, i), n = T.nth(list.length + i + 1); return `<div class="field blank"><label for="${row}">${n}</label><div class="blankrow"><div data-pick="${row}"></div>
+            ${r ? chip(r) : `<span class="chip">${T.fresh}</span>`}${on ? `<button type="button" class="iconbtn" data-del="${esc(c.courseCode)}" aria-label="${T.remove}: ${esc(c.courseName)}" title="${T.remove}">${icon('trash')}</button>` : ''}</li>`; }).join('')}</ul>` : ''}
+          ${on ? '' : `<div class="note">${icon('lock')}<p>${T.shut}</p></div></section>`}${!on ? '' : `${Array.from({ length: rowsOf(s.id) }, (_, i) => { const row = rowId(s.id, i), n = T.nth(list.length + i + 1); return `<div class="field blank"><label for="${row}">${n}</label><div class="blankrow"><div data-pick="${row}"></div>
             ${list.length + rowsOf(s.id) > 1 ? `<button type="button" class="iconbtn" data-less aria-label="${T.less}: ${n}" title="${T.less}">${icon('close')}</button>` : ''}</div><p class="ferr" id="${row}-err" hidden></p></div>`; }).join('')}
           <button type="button" class="ghost addrow" id="${id}-more"${chosen.length + rowsOf(s.id) >= MAX ? ' disabled' : ''}>${icon('plus')}${T.add}</button>
           ${o ? `<form class="fields" style="margin-top:16px" autocomplete="off" novalidate><h3>${T.other}</h3><div class="two">${ui.field(id + '-code', K.courseNo, `<input id="${id}-code" data-f="code" inputmode="numeric" maxlength="8" dir="ltr" placeholder="00340010" value="${esc(o.code)}">`)}
             ${ui.field(id + '-credits', K.credits, `<input id="${id}-credits" data-f="credits" inputmode="decimal" maxlength="5" placeholder="3.5" value="${esc(o.credits)}">`)}</div>
             ${ui.field(id + '-name', K.courseName, `<input id="${id}-name" data-f="name" maxlength="120" value="${esc(o.name)}">`)}
-            <div class="tools"><button type="submit">${T.addOther}</button><button type="button" class="ghost" data-cancel>${K.cancel}</button></div></form>` : ''}</section>`; }).join('')}</div>
-      <div class="sendbar"><p role="status">${dirty ? `<b>${T.dirty}</b>` : saved.length ? esc(T.sentAt(when(saved[0].updatedAt))) : T.never}${chosen.length ? `<br><span class="muted small">${T.year2(chosen.length, sum(chosen))}</span>` : ''}</p>
-        ${dirty ? `<button type="button" class="ghost" id="pl-discard">${T.discard}</button>` : ''}<button type="button" id="pl-send"${dirty ? '' : ' disabled'}>${saved.length ? T.update : T.send}</button></div>`;
+            <div class="tools"><button type="submit">${T.addOther}</button><button type="button" class="ghost" data-cancel>${K.cancel}</button></div></form>` : ''}</section>`}`; }).join('')}</div>
+      <div class="sendbar"><p role="status">${dirty ? `<b>${T.dirty}</b>` : saved.length ? esc((some ? T.sentAt : T.sentOn)(when(saved[0].updatedAt))) : T.never}${chosen.length ? `<br><span class="muted small">${T.year2(chosen.length, sum(chosen))}</span>` : ''}</p>
+        ${dirty ? `<button type="button" class="ghost" id="pl-discard">${T.discard}</button>` : ''}${some ? `<button type="button" id="pl-send"${dirty ? '' : ' disabled'}>${saved.length ? T.update : T.send}</button>` : ''}</div>`;
 
     const change = (list, season) => { setDraft(u, text(list) === text(saved) ? null : list); App.shell.refresh(); const i = document.getElementById(`pl-${season}-more`); if (i) i.focus(); };
     const add = (season, c, row = rowId(season, 0)) => {
@@ -180,6 +180,7 @@
     };
     el.querySelectorAll('[data-season]').forEach(box => {
       const season = box.dataset.season, id = 'pl-' + season, f = box.querySelector('form'), v = n => f.querySelector(`[data-f="${n}"]`).value.trim();
+      if (!isOpen(season)) return;
       box.querySelectorAll('[data-pick]').forEach(host => ui.picker(host, { id: host.dataset.pick, courses, other: true, onPick: c => {
         if (!c) return;
         if (c === 'other') { typed[season] = { code: '', name: '', credits: '' }; App.shell.refresh(); document.getElementById(id + '-code').focus(); return; }
@@ -214,7 +215,7 @@
     });
     const undo = el.querySelector('#pl-discard');
     if (undo) undo.onclick = () => { setDraft(u, null); ctx.state.planRows = null; App.shell.refresh(); };
-    el.querySelector('#pl-send').onclick = async e => {
+    if (some) el.querySelector('#pl-send').onclick = async e => {
       const btn = e.currentTarget;
       if (!chosen.length && !await ui.confirm({ title: T.emptyQ, text: T.emptyText, ok: T.emptyGo, danger: true })) return;
       el.querySelectorAll('button, input').forEach(x => { x.disabled = true; });
@@ -269,7 +270,10 @@
     const byLecturer = () => ui.table({ caption: T.byLect, rows: group(rows.slice().sort((a, b) => a.lecturer.localeCompare(b.lecturer, 'he') || by(a, b)), r => r.userId), none: ui.empty(list.length ? T.noMatch : T.nothing), cols: [
       { t: K.lecturer, c: g => `<b>${esc(g[0].lecturer)}</b>` }, ...seasons.map(s => ({ t: s.name, c: g => `<div>${g.filter(r => r.season === s.id).map(r => `<div class="wish"><span>${course(r)}${multi(r)}</span>${acts(r)}</div>`).join('') || `<span class="muted">${K.none}</span>`}</div>` })),
       { t: T.sum, cls: 'num', c: g => sum(list.filter(r => r.userId === g[0].userId)) }, { t: T.sentCol, cls: 'num', c: g => esc(when(g[0].updatedAt)) }] });
-    el.innerHTML = `${ui.page({ title: T.title, sub: esc(T.year(P.planYearName)), actions: `<button type="button" id="pl-out" class="ghost"${reportReady() ? '' : ' disabled'}>${icon('download')}${T.excel}</button>` })}
+    // Nothing in this year yet, but something in another: a way to it.
+    const last = !list.length && plans.map(r => r.year).filter(App.term.normYear).sort().pop();
+    el.innerHTML = `${ui.page({ title: T.title, sub: esc(T.year(App.term.longYear(year()))), actions: `<button type="button" id="pl-out" class="ghost"${reportReady() ? '' : ' disabled'}>${icon('download')}${T.excel}</button>` })}
+      ${last ? `<div class="note" style="margin-bottom:16px">${icon('plan')}<div><b>${T.nothing}</b> <button type="button" class="link" data-term="${last}-${App.term.current().season}">${esc(T.toYear(App.term.hebrew(last)))}</button></div></div>` : ''}
       <div class="figures">${[['sent', lecturers ? T.of(lecturers.length - late.length, lecturers.length) : sent], ['waiting', n('waiting')], ['approved', n('approved')], ['rejected', n('rejected')], ['credits', sum(list.filter(FILTER.approved))]].map(([k, v]) => `<div><b>${v}</b><span>${T.fig[k]}</span></div>`).join('')}</div>
       <div class="bar">${ui.seg('group', [['course', T.byCourse], ['lecturer', T.byLect]], st.group, T.group)}${ui.seg('pst', Object.entries(T.filter), st.status, K.status)}
         <div class="searchbox">${icon('search')}<input id="pl-q" type="search" aria-label="${K.search}" placeholder="${T.ph}" value="${esc(st.q)}"></div></div>
@@ -289,8 +293,8 @@
   }
 
   // ---- for the overview and the reports page ----
-  const reportReady = () => state === 'ok' && !!(thisYear().length || App.exams.count() || App.store.events().length);
-  const downloadReport = () => ui.download(T.file(P.planYear), report(thisYear(), missing()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const reportReady = () => state === 'ok' && !!(thisYear().length || App.exams.count() || App.store.yearEvents().length);
+  const downloadReport = () => ui.download(T.file(year()), report(thisYear(), missing()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   App.plan = {
     reportReady, downloadReport,
     // null until the plan was loaded
@@ -309,13 +313,11 @@
     const W = App.week, slot = e => (W.slotOf(e.start) || { i: -9 }).i;
     const room = id => (App.config.resources.find(r => r.id === id) || { name: id }).name;
     const semOrder = e => [...W.allSemesters(), W.NONE].indexOf(W.semOf(e));
-    const semester = e => {
-      const s = W.semOf(e) === W.ELECTIVE && seasons.find(x => x.id === C.offered(e.courseCode));
-      return W.semName(W.semOf(e)) + (s ? ` (${s.name})` : '');
-    };
-    const key = (e, c) => [W.semOf(e), e.day, c.code, c.type, c.lecturer, e.resourceId, e.group || e.id].join('|');
+    const semester = e => `${W.semesters().includes(W.semOf(e)) ? App.t.schedule.semN(W.semOf(e)) : W.semName(W.semOf(e))} (${App.term.seasonName(e.season)})`;
+    const seasonOrder = e => seasons.findIndex(s => s.id === e.season);
+    const key = (e, c) => [e.season, W.semOf(e), e.day, c.code, c.type, c.lecturer, e.resourceId, e.group || e.id].join('|');
     const open = new Map(), out = [];
-    App.store.events().slice().sort((a, b) => semOrder(a) - semOrder(b) || a.day - b.day || a.start.localeCompare(b.start)).forEach(e => {
+    App.store.yearEvents().sort((a, b) => seasonOrder(a) - seasonOrder(b) || semOrder(a) - semOrder(b) || a.day - b.day || a.start.localeCompare(b.start)).forEach(e => {
       const c = C.info(e), k = key(e, c), r = open.get(k);
       if (r && r.last + 1 === slot(e)) { r.row[3] = e.end; r.last = slot(e); return; }
       const row = [semester(e), W.dayName(e.day), e.start, e.end, c.name, c.code, c.type, c.lecturer, room(e.resourceId), c.credits];

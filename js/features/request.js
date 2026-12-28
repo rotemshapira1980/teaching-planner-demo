@@ -10,11 +10,15 @@
   App.features.register({
     id: 'request', title: T.title, route: 'request', icon: 'plus', roles: ['requester', 'manager'], nav: u => !u.roles.includes('manager'), order: 20,
     render(el, ctx) {
-      const cfg = ctx.config, st = ctx.state, slots = W.slots(), days = W.days();
-      const q = Object.assign({ semester: W.semesters()[0], day: days[0], start: slots[0].start, courseCode: '', type: cfg.sessionTypes[0], lecturer: ctx.user.lecturer || ctx.user.name, purpose: '' }, st.draft || {}, st.prefill || {});
+      if (!App.term.canSend()) {
+        el.innerHTML = ui.page({ title: T.title }) + ui.empty(App.t.term.isClosed(App.term.name()), App.t.term.openOnes(App.term.openTerms().length), App.term.openTerms().map(t => `<button type="button" class="ghost" data-term="${App.term.id(t)}">${esc(App.term.name(t))}</button>`).join(' '));
+        return;
+      }
+      const cfg = ctx.config, st = ctx.state, slots = W.slots(), days = W.days(), first = cfg.seasons.find(s => s.id === App.term.current().season).semesters[0];
+      const q = Object.assign({ semester: first, day: days[0], start: slots[0].start, courseCode: '', type: cfg.sessionTypes[0], lecturer: ctx.user.lecturer || ctx.user.name, purpose: '' }, st.draft || {}, st.prefill || {});
       st.prefill = null;
       const opts = (list, v) => list.map(([a, t]) => `<option value="${esc(a)}"${String(a) === String(v) ? ' selected' : ''}>${esc(t)}</option>`).join('');
-      el.innerHTML = `${ui.page({ title: T.title, sub: T.sub })}
+      el.innerHTML = `${ui.page({ title: T.title, sub: `${esc(App.t.term.head(App.term.name()))}. ${T.sub}` })}
         <div class="req"><form id="rq" class="panel" autocomplete="off" novalidate>
           <fieldset><legend>${T.s1}</legend>
             <div class="field"><label for="rq-course">${K.course}</label><div id="rq-pick"></div><p class="ferr" id="rq-course-err" hidden></p></div>
@@ -48,6 +52,9 @@
 
       function update() {
         const x = read(), res = ctx.rules.evaluate(x), bad = res.filter(r => !r.ok), warn = res.filter(r => r.state === 'warn');
+        // A course of the other season: allowed, but easy to do by mistake.
+        const usual = !other && code ? App.catalog.semesterOf(code) : 0, season = W.semesters().includes(usual) ? W.seasonOf(usual) : null;
+        if (season && season.id !== App.term.current().season) warn.push({ label: K.semester, message: T.otherSeason(season.name, App.term.name()) });
         st.draft = x;
         const twice = !bad.length && App.actions.isDuplicate(x), ok = !bad.length && !twice;
         const partial = bad.length && bad.every(r => r.id === 'course');
@@ -69,7 +76,7 @@
       ui.picker($('#rq-pick'), { id: 'rq-course', courses: App.catalog.courses(), value: code, other: true, onPick: c => {
         touched = true; other = c === 'other'; code = other ? '' : c.code;
         $('#rq-other').hidden = !other;
-        if (!other) $('#rq-sem').value = App.catalog.semesterOf(code) || W.semesters()[0];
+        if (!other) $('#rq-sem').value = App.catalog.semesterOf(code) || first;
         update();
         if (other) $('#rq-code').focus();
       } });

@@ -62,13 +62,14 @@
     render(el, ctx) {
       const boss = App.can('courses.edit'), st = ctx.state.co = Object.assign({ q: '', sched: 'all', kind: '', season: '' }, ctx.state.co);
       const all = App.catalog.courses(), sessions = App.scheduling.sessionCount(), hours = new Map(), placed = {};
-      ctx.store.events().forEach(e => { hours.set(e.courseCode, (hours.get(e.courseCode) || 0) + 1); const s = W.semOf(e); if (W.semesters().includes(s)) placed[e.courseCode] = placed[e.courseCode] || s; });
+      ctx.store.allEvents().forEach(e => hours.set(e.courseCode, (hours.get(e.courseCode) || 0) + 1));      // every year: asked before removing
+      ctx.store.events().forEach(e => { const s = W.semOf(e); if (W.semesters().includes(s)) placed[e.courseCode] = placed[e.courseCode] || s; });
       const semester = c => { const s = App.catalog.semesterOf(c.code); return W.semesters().includes(s) ? s : placed[c.code] || 0; };
       const seasonOf = c => (semester(c) ? W.seasonOf(semester(c)).id : c.offered || '');
       const exam = c => (App.exams ? App.exams.of(c.code) : [])[0];
       const rows = all.filter(c => ui.match(c, st.q) && (st.sched === 'all' || (st.sched === 'yes') === sessions.has(c.code)) && (!st.kind || kindOf(c) === st.kind) && (!st.season || !seasonOf(c) || seasonOf(c) === st.season));
       const opt = (list, v) => list.map(([a, t]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(t)}</option>`).join('');
-      el.innerHTML = `${ui.page({ title: T.title, sub: T.sub(all.length, all.filter(c => sessions.has(c.code)).length), actions: boss ? `<button type="button" id="new">${icon('plus')}${T.add}</button>${ui.menu(K.more, [`<label class="btn" for="co-in">${icon('upload')}${T.import}</label>`, `<button type="button" id="co-out">${icon('download')}${T.export}</button>`])}<input id="co-in" type="file" accept=".csv,text/csv" class="sr" tabindex="-1">` : '' })}
+      el.innerHTML = `${ui.page({ title: T.title, sub: T.sub(all.length, all.filter(c => sessions.has(c.code)).length, esc(App.term.name())), actions: boss ? `<button type="button" id="new">${icon('plus')}${T.add}</button>${ui.menu(K.more, [`<label class="btn" for="co-in">${icon('upload')}${T.import}</label>`, `<button type="button" id="co-out">${icon('download')}${T.export}</button>`])}<input id="co-in" type="file" accept=".csv,text/csv" class="sr" tabindex="-1">` : '' })}
         <div class="bar"><div class="searchbox">${icon('search')}<input id="co-q" type="search" aria-label="${K.search}" placeholder="${T.ph}" value="${esc(st.q)}"></div>
           ${ui.seg('sched', [['all', T.all], ['yes', T.scheduled], ['no', T.unscheduled]], st.sched, T.sched)}
           <div class="filters"><select id="co-kind" aria-label="${T.kind}">${opt([['', T.anyKind], ...Object.entries(T.kinds)], st.kind)}</select><select id="co-season" aria-label="${T.given}">${opt([['', T.anySeason], ...App.config.seasons.map(s => [s.id, s.name])], st.season)}</select></div>
@@ -86,10 +87,10 @@
       each('#co-clear', () => { ctx.state.co = null; App.shell.refresh(); });
       each('[data-sess]', b => {
         const e = ctx.store.events().find(x => x.courseCode === b.dataset.sess);
-        Object.assign(ctx.state, { season: App.scheduling.seasonOf(e) || 'winter', semester: W.semOf(e) === W.NONE ? W.NONE : 'all', f: { course: b.dataset.sess } });
+        Object.assign(ctx.state, { season: App.term.current().season, semester: W.semOf(e) === W.NONE ? W.NONE : 'all', f: { course: b.dataset.sess } });
         ctx.go('schedule');
       });
-      each('[data-exam]', b => { ctx.state.ex = { season: exam(find(b.dataset.exam)).season, q: b.dataset.exam }; ctx.go('exams'); });
+      each('[data-exam]', b => { App.term.set({ season: exam(find(b.dataset.exam)).season }); ctx.state.ex = { q: b.dataset.exam }; ctx.go('exams'); });
       if (!boss) return;
       $('#new').onclick = () => edit(null, ctx);
       $('#co-out').onclick = () => ui.downloadCsv('courses.csv', App.csv.stringifyCourses(ctx.store.courses()));

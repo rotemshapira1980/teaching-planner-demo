@@ -33,6 +33,7 @@
     const [head, ...rows] = csvRows(await read(name));
     const map = new Map(rows.map(r => [r[0], r]));
     const [newHead, ...changed] = csvRows(csv || '');
+    (newHead || []).forEach(h => { if (!head.includes(h)) head.push(h); });
     changed.forEach(r => map.set(r[0], head.map(h => r[newHead.indexOf(h)] ?? '')));
     (remove || []).forEach(k => map.delete(k));
     return '\ufeff' + [head, ...map.values()].map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
@@ -60,7 +61,8 @@
     if (action === 'plan') {
       const names = Object.fromEntries(App.config.seasons.map(s => [s.id, s.name]));
       const all = await list('plans.json');
-      const keep = all.filter(r => !(r.userId === u.id && r.year === payload.year));
+      const open = App.config.seasons.filter(s => App.term.isOpen({ year: payload.year, season: s.id })).map(s => s.name);
+      const keep = all.filter(r => !(r.userId === u.id && r.year === payload.year && open.includes(r.season)));
       const rows = payload.rows.map(r => ({ id: `pl-${u.id.slice(0, 12)}-${payload.year}-${r.season}-${r.courseCode}`, year: payload.year,
         season: names[r.season], lecturer: u.lecturer || u.name, courseCode: r.courseCode, courseName: r.courseName,
         credits: r.credits ?? '', userId: u.id, updatedAt: now, status: '', decidedAt: '' }));
@@ -69,6 +71,10 @@
         if (was && was.courseName === r.courseName && String(was.credits) === String(r.credits)) Object.assign(r, { status: was.status, decidedAt: was.decidedAt });
       });
       return write({ 'plans.json': JSON.stringify([...keep, ...rows]) });
+    }
+    if (action === 'term') {
+      const all = await list('terms.json'), id = `${payload.year}-${payload.season}`;
+      return write({ 'terms.json': JSON.stringify([...all.filter(x => x.id !== id), { id, status: payload.open ? 'open' : 'closed' }]) });
     }
     if (action === 'plan-decide') {
       const all = await list('plans.json'), r = all.find(x => x.id === payload.id);

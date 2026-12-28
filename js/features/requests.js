@@ -45,7 +45,7 @@
       const found = all.filter(r => { const c = C.info(r), t = ui.plain([c.name, c.code, r.lecturer, r.requesterName].join(' ')); return words.every(w => t.includes(w)); });
       // Waiting: the oldest first. Answered: the newest first.
       const rows = found.filter(r => st.tab === 'all' || r.status === st.tab).sort((a, b) => (st.tab === 'pending' ? 1 : -1) * String(a.decidedAt || a.createdAt).localeCompare(String(b.decidedAt || b.createdAt)));
-      el.innerHTML = `${ui.page({ title: boss ? T.inbox : T.mine, sub: boss ? T.inboxSub : T.mineSub, actions: `<button type="button" class="${boss ? 'ghost' : ''}" id="new">${icon('plus')}${App.t.request.title}</button>` })}
+      el.innerHTML = `${ui.page({ title: boss ? T.inbox : T.mine, sub: `${esc(App.t.term.head(App.term.name()))}. ${boss ? T.inboxSub : T.mineSub}`, actions: `<button type="button" class="${boss ? 'ghost' : ''}" id="new">${icon('plus')}${App.t.request.title}</button>` })}
         <div class="bar">${ui.seg('tab', [...['pending', 'approved', 'rejected'].map(s => [s, App.t.status[s], found.filter(r => r.status === s).length]), ['all', K.all]], st.tab, K.status)}
           <div class="searchbox end">${icon('search')}<input id="rq-q" type="search" aria-label="${K.search}" placeholder="${T.ph}" value="${esc(st.q)}"></div></div>
         ${ui.table({ caption: boss ? T.inbox : T.mine, rows, none: ui.empty(T.none[st.tab]), cols: [

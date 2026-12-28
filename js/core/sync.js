@@ -21,7 +21,7 @@ App.sync = (() => {
   function merge(text) {
     const { events, errors, courses } = App.csv.parse(text);
     if (courses.length) App.store.upsertCourses(courses, { onlyNew: true });
-    const local = new Map(App.store.events().map(e => [e.id, e]));
+    const local = new Map(App.store.allEvents().map(e => [e.id, e]));
     // A dirty id missing here was deleted here: keep it deleted.
     const out = events.filter(e => !dirty.has(e.id) || local.has(e.id))
       .map(e => (dirty.has(e.id) ? local.get(e.id) : e));
@@ -39,7 +39,7 @@ App.sync = (() => {
     if (pushing || App.state.dragging) return;
     const res = await fetch(url(), { cache: 'no-store', headers: rev ? { 'If-None-Match': rev } : {} });
     if (res.status === 304) return;
-    if (res.status === 404 && first) { App.store.events().forEach(e => dirty.add(e.id)); return push(); }
+    if (res.status === 404 && first) { App.store.allEvents().forEach(e => dirty.add(e.id)); return push(); }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const text = await res.text();
     rev = res.headers.get('ETag');
@@ -53,7 +53,7 @@ App.sync = (() => {
     set('saving', T.saving);
     try {
       for (let tries = 0; tries < 3; tries++) {
-        const body = '﻿' + App.csv.stringify(App.store.events());
+        const body = '﻿' + App.csv.stringify(App.store.allEvents());
         const res = await fetch(url(), {
           method: 'PUT', body,
           headers: { 'Content-Type': 'text/csv; charset=utf-8', ...(rev ? { 'If-Match': rev } : {}) }

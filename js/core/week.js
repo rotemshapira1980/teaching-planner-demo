@@ -52,7 +52,7 @@ App.week = (() => {
   // their ids are numbered one after the other (ev-034, ev-035), so two labs in a
   // row (ev-034…036, ev-040…042) stay two sessions. Returns the number given.
   function assignGroups(events) {
-    const key = e => [semOf(e), e.day, e.courseCode, e.type, (e.lecturer || '').trim(), e.resourceId].join('|');
+    const key = e => [e.year, e.season, semOf(e), e.day, e.courseCode, e.type, (e.lecturer || '').trim(), e.resourceId].join('|');
     const num = id => { const m = String(id).match(/-(\d+)$/); return m ? +m[1] : null; };
     const next = (a, b) => {
       if (!['תרגול', 'מעבדה'].includes(b.type)) return true;

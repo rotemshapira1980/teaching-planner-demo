@@ -14,6 +14,9 @@ App.actions = (() => {
 
     async sendRequest(built) {
       need('request.create');
+      if (!App.term.canSend()) throw new Error(T.term.isClosed(App.term.name()));
+      const { year, season } = App.term.current();
+      built = { ...built, year, season };
       if (api.isDuplicate(built)) throw new Error(T.request.twice);
       const u = App.auth.user(), remote = api.remote();
       const r = { ...built, requesterName: u.name, status: 'pending', createdAt: new Date().toISOString() };
@@ -23,7 +26,7 @@ App.actions = (() => {
 
     bookingFrom(r) {
       const c = App.courses.info(r);
-      return { id: 'ev-' + r.id, semester: W.semOf(r), day: r.day, start: r.start, end: r.end, resourceId: r.resourceId,
+      return { id: 'ev-' + r.id, year: r.year, season: r.season, semester: W.semOf(r), day: r.day, start: r.start, end: r.end, resourceId: r.resourceId,
         courseCode: c.code, courseName: c.name, credits: c.credits, type: c.type, lecturer: c.lecturer || r.requesterName };
     },
     // Is a request still fine to approve? → { error } | { warning } | {}

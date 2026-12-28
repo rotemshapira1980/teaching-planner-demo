@@ -1,6 +1,7 @@
 // CSV <-> events. One module used by the file sync, the importer and the exporter.
 // Columns (one row = one weekly slot):
-//   id, resource, semester, day, start, end, courseCode, courseName, credits, type, lecturer, group
+//   id, resource, semester, day, start, end, courseCode, courseName, credits, type, lecturer, group, year, season
+// `year` ('2027-28') and `season` (חורף / אביב) say which term the row belongs to (App.term).
 // `group` ties the hours of one session (App.week.assignGroups fills it in when empty).
 // Headers may also be in Hebrew (מספר קורס, שם קורס, נק"ז, סוג, מרצה, סמסטר, יום, משעה …),
 // and older files with `title` / `owner` still load (as course name / lecturer).
@@ -19,7 +20,7 @@
 App.csv = (() => {
   const { pad, parseYmd } = App.util;
   const C = () => App.courses, T = () => App.t.csv;
-  const COLS = ['id', 'resource', 'semester', 'day', 'start', 'end', 'courseCode', 'courseName', 'credits', 'type', 'lecturer', 'group'];
+  const COLS = ['id', 'resource', 'semester', 'day', 'start', 'end', 'courseCode', 'courseName', 'credits', 'type', 'lecturer', 'group', 'year', 'season'];
   const EN = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
   const HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 
@@ -38,7 +39,9 @@ App.csv = (() => {
     type: ['type', 'sessiontype', 'סוג', 'סוגהרצאה', 'סוגמפגש'],
     lecturer: ['lecturer', 'owner', 'instructor', 'מרצה', 'שםהמרצה', 'מרצהמתרגל'],
     offered: ['offered', 'season', 'עונה', 'עוברב', 'מועבר', 'ניתןב'],
-    group: ['group', 'session', 'קבוצה', 'מפגש']
+    group: ['group', 'session', 'קבוצה', 'מפגש'],
+    year: ['year', 'שנה', 'שנתלימודים'],
+    season: ['season', 'עונה']
   };
   const normHead = h => String(h).trim().toLowerCase().replace(/[\s"'׳״_.\-/]/g, '');
   const indexes = head => {
@@ -114,18 +117,19 @@ App.csv = (() => {
     return r ? r.id : null;
   }
 
+  // `terms`: the terms the file itself names.
   // Bookings file → { events, courses, errors (rows skipped), warnings (rows kept, details missing), added (new rooms) }
   function parse(text) {
     const all = table(text);
     const errors = [], warnings = [], added = [];
-    if (!all.length) return { events: [], courses: [], errors: [T().empty], warnings, added, skipped: [] };
+    if (!all.length) return { events: [], courses: [], errors: [T().empty], warnings, added, skipped: [], terms: [] };
     const idx = indexes(all[0]);
     const missing = ['resource', 'start'].filter(c => idx[c] < 0);
     if (idx.day < 0 && idx.date < 0) missing.push('day');
-    if (missing.length) return { events: [], courses: [], errors: [T().columns(missing.map(c => ALIASES[c].find(a => /[א-ת]/.test(a)) || c).join(', '))], warnings, added, skipped: [] };
+    if (missing.length) return { events: [], courses: [], errors: [T().columns(missing.map(c => ALIASES[c].find(a => /[א-ת]/.test(a)) || c).join(', '))], warnings, added, skipped: [], terms: [] };
 
     const sems = App.week.semesters();
-    const events = [], courses = new Map(), seen = new Set(), cells = new Set();
+    const events = [], courses = new Map(), seen = new Set(), cells = new Set(), terms = new Set();
     // Rows with a course that could not be placed in the week (no day or time):
     // the schedule asks whether to place them (App.store.unplaced).
     const skipped = [];
@@ -166,9 +170,13 @@ App.csv = (() => {
 
       const ev = { resourceId: res, semester, day, start: slot.start, end: slot.end, courseCode, courseName, credits, type, lecturer };
       if (get('group')) ev.group = get('group');
+      Object.assign(ev, { year: get('year'), season: get('season') });
+      const named = !!ev.year;
+      App.term.stamp(ev);
+      if (named) terms.add(App.term.id(ev));
       // A dated file can hold the same weekly booking several times: keep one.
       // Parallel groups (same course and hour, another lecturer) are kept.
-      const cell = [res, semester, day, slot.start, courseCode || courseName, type, lecturer].join('|');
+      const cell = [res, semester, day, slot.start, courseCode || courseName, type, lecturer, ...(named ? [App.term.id(ev)] : [])].join('|');
       if (cells.has(cell)) return;
       cells.add(cell);
       let id = get('id') || hashId(cell);
@@ -177,7 +185,7 @@ App.csv = (() => {
       events.push({ id, ...ev });
     });
     App.week.assignGroups(events);
-    return { events, courses: [...courses.values()], errors, warnings, added, skipped };
+    return { events, courses: [...courses.values()], errors, warnings, added, skipped, terms: [...terms] };
   }
 
   // Courses file → { courses, errors }. Needs a course number and a name; credits optional.
@@ -206,12 +214,12 @@ App.csv = (() => {
   const semCell = e => (App.week.semOf(e) === App.week.ELECTIVE ? 'בחירה' : App.week.semOf(e));
 
   function stringify(events) {
-    const key = e => App.week.semOf(e) + '|' + e.day + e.start + e.resourceId;
+    const key = e => e.year + e.season + App.week.semOf(e) + '|' + e.day + e.start + e.resourceId;
     const sorted = events.slice().sort((a, b) => key(a).localeCompare(key(b)));
     return [COLS.join(','), ...sorted.map(e => {
       const c = C().info(e);
       return [e.id, resName(e.resourceId), semCell(e), App.week.dayName(e.day), e.start, e.end,
-        c.code, c.name, c.credits ?? '', c.type, c.lecturer, e.group || ''].map(cell).join(',');
+        c.code, c.name, c.credits ?? '', c.type, c.lecturer, e.group || '', e.year, App.term.seasonName(e.season)].map(cell).join(',');
     })].join('\r\n') + '\r\n';
   }
 
